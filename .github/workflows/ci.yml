@@ -32,6 +32,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq lua5.1 lua-check lua-busted
 
-      - name: Checks (NPC roles, luacheck, busted)
+      - name: Checks (luacheck, busted)
         # The same script as locally: tools/check.sh
         run: tools/check.sh --no-install

@@ -19,11 +19,10 @@
 -- A hostile unit not tied to the player's quests but to an objective a party member still has
 -- to do (read from the unit's tooltip data, C_TooltipInfo.GetUnit: the lines the mouseover
 -- tooltip shows) gets the same look in the party quest colour (default #FFFFFF).
--- Friendly NPCs: with npcicons on (default), one with a role (flight master, innkeeper, banker,
--- auctioneer, stable master, trainer, repairer, vendor) gets the role's icon above its name; with
--- npccompact on (default) every friendly NPC's plate shows the name only; npcsize sizes their
--- name. The role comes from the windows the NPC opened for you (learned by creature ID, kept in
--- GroupChevronDB.npcroles) and, on enUS and frFR clients, from its subtitle ("<Gryphon Master>").
+-- Friendly NPCs: with npcicons on (default), one the game shows a service cursor for (flight
+-- master, innkeeper, vendor, repairer, trainer...) gets that icon above its name, drawn by the
+-- client itself (SetUnitCursorTexture); with npccompact on (default) every friendly NPC's plate
+-- shows the name only; npcsize sizes their name.
 -- Friendly NPC plates are a game setting (/gchev npcplates on|off sets it; the addon never changes
 -- it by itself).
 --
@@ -103,7 +102,7 @@ local lastNameField -- the field name found on the last marked plate ("" = none 
 -- has its own frame and the other one is hidden.
 local chevrons = setmetatable({}, { __mode = "k" })
 local singles = setmetatable({}, { __mode = "k" })
--- iconCaches.high: UnitFrame -> the service NPC role icon frame (its child, created once,
+-- iconCaches.high: UnitFrame -> the service NPC icon frame (its child, created once,
 -- lazily); iconCaches.low: the same for the low copy of a compact NPC plate (see FollowBar).
 -- One table for both: the main chunk is at Lua's limit of 200 locals.
 local iconCaches = { high = setmetatable({}, { __mode = "k" }), low = setmetatable({}, { __mode = "k" }) }
@@ -254,11 +253,12 @@ local unitAPI = {
   UnitClass = UnitClass,
   GetClassColor = Field(C_ClassColor, "GetClassColor"),
   RAID_CLASS_COLORS = type(RAID_CLASS_COLORS) == "table" and RAID_CLASS_COLORS or nil,
-  -- Service NPCs: C_TooltipInfo.GetUnit(unit) (the subtitle is its second line) and GetLocale
-  -- (which subtitle words apply); unverified on the Forever client, missing = only the roles
-  -- learned from the windows NPCs open count.
+  -- Friendly NPCs' subtitle: C_TooltipInfo.GetUnit(unit), its second line; missing = no subtitle.
   GetTooltipUnit = Field(C_TooltipInfo, "GetUnit"),
-  GetLocale = GetLocale,
+  -- Service NPCs' icon: the client's own cursor icon for the unit (documented for the Forever
+  -- client 1.60.1); missing = no icon. GetCursorProbe (set below) gives Core.ServiceLookup a
+  -- hidden texture to ask it on before the plate is drawn.
+  SetUnitCursorTexture = SetUnitCursorTexture,
   -- Friendly NPCs' name colour (green friendly, yellow neutral); unverified on the Forever client,
   -- missing = Core.DEFAULT_NPC_COLOR.
   UnitSelectionColor = UnitSelectionColor,
@@ -627,12 +627,13 @@ QuestMarks.Setup({
 })
 
 -- ---------------------------------------------------------------------------------------
--- Service NPC role icon: one texture in its own frame, a child of the plate's UnitFrame (it fades
--- and hides with the plate), ICON_SIZE x ICON_SIZE UI units at npciconsize 1.
+-- Service NPC icon: one texture in its own frame, a child of the plate's UnitFrame (it fades
+-- and hides with the plate), ICON_SIZE x ICON_SIZE UI units at npciconsize 1. The picture is the
+-- client's own cursor icon for the unit (Core.CursorIcon).
 
 local ICON_SIZE = 6
 
--- GetIcon returns the plate's role icon frame, creating it on first use (nil without CreateFrame).
+-- GetIcon returns the plate's icon frame, creating it on first use (nil without CreateFrame).
 local function GetIcon(plate, uf, cache)
   cache = cache or iconCaches.high
   local frame = cache[plate]
@@ -650,66 +651,30 @@ local function GetIcon(plate, uf, cache)
   return frame
 end
 
--- IconName returns the icon of role: the player's choice (db.roleicons), else Core.RoleIcon.
-local function IconName(role)
-  local chosen = type(db) == "table" and type(db.roleicons) == "table" and db.roleicons[role]
-  if Core.ValidIconName(chosen) then
-    return chosen
+-- The hidden texture Core.ServiceLookup asks the cursor icon on (created on first use, never
+-- shown).
+local cursorProbe
+function unitAPI.GetCursorProbe()
+  if cursorProbe == nil and type(CreateFrame) == "function" then
+    local frame = CreateFrame("Frame")
+    frame:Hide()
+    cursorProbe = frame:CreateTexture()
   end
-  return Core.RoleIcon(role)
+  return cursorProbe
 end
 
--- AtlasKnown returns true or false when the client says whether it has the atlas name
--- (C_Texture.GetAtlasInfo), or nil when it cannot tell.
-local function AtlasKnown(name)
-  local get = Field(C_Texture, "GetAtlasInfo")
-  if type(get) ~= "function" then
-    return nil
-  end
-  local ok, info = pcall(get, name)
-  if not ok then
-    return nil
-  end
-  return Readable(info) ~= nil
-end
-
--- SetIconTexture puts the icon name (a texture path or an atlas name) on tex. It returns false
--- when the client cannot load it (an unknown atlas, a texture that does not load).
-local function SetIconTexture(tex, name)
-  if Core.IsTexturePath(name) then
-    local ok, loaded = pcall(tex.SetTexture, tex, name)
-    if not ok or loaded == false then
-      return false
-    end
-    local crop = Core.IconCrop(name)
-    Method(tex, "SetTexCoord", crop[1], crop[2], crop[3], crop[4])
-    return true
-  end
-  if AtlasKnown(name) == false or type(Field(tex, "SetAtlas")) ~= "function" then
-    return false
-  end
-  local ok, loaded = pcall(tex.SetAtlas, tex, name)
-  return ok and loaded ~= false
-end
-
--- ShowIcon shows role's icon on the plate, its bottom GAP above anchor (else above uf), at alpha 1.
--- It returns false (and hides the icon) when the role has no icon or the client cannot load its
--- texture. cache is iconCaches.high (default) or iconCaches.low.
-local function ShowIcon(plate, uf, anchor, role, cache)
-  local path = IconName(role)
-  local frame = path and GetIcon(plate, uf, cache)
+-- ShowIcon shows unit's cursor icon on the plate, its bottom GAP above anchor (else above uf), at
+-- alpha 1. It returns false (and hides the icon) when the client gives no icon for unit. cache is
+-- iconCaches.high (default) or iconCaches.low.
+local function ShowIcon(plate, uf, anchor, unit, cache)
+  local frame = GetIcon(plate, uf, cache)
   if not frame then
     return false
   end
-  if frame.path ~= path then
-    if not SetIconTexture(frame.tex, path) then
-      frame.path = nil
-      frame:Hide()
-      NoticeOnce("noicon:" .. path, "friendly NPC icon not found (" .. path .. "): no icon is shown; "
-        .. "/gchev icon " .. tostring(role) .. " <texture or atlas> picks another one")
-      return false
-    end
-    frame.path = path
+  if not Core.CursorIcon(unitAPI, frame.tex, unit) then
+    frame.unit = nil
+    frame:Hide()
+    return false
   end
   local size = ICON_SIZE * Factor("npciconsize")
   frame:SetSize(size, size)
@@ -718,18 +683,18 @@ local function ShowIcon(plate, uf, anchor, role, cache)
   Method(frame.tex, "SetAlpha", Factor("npciconalpha"))
   frame:ClearAllPoints()
   frame:SetPoint("BOTTOM", anchor or uf, "TOP", 0, GAP)
-  frame.role = role
+  frame.unit = unit
   Method(frame, "SetAlpha", 1)
   frame:Show()
   return true
 end
 
--- HideIcon hides the plate's role icon; with lowOnly, only the low copy's.
+-- HideIcon hides the plate's icon; with lowOnly, only the low copy's.
 local function HideIcon(plate, lowOnly)
   for _, cache in ipairs(lowOnly and { iconCaches.low } or { iconCaches.high, iconCaches.low }) do
     local frame = cache[plate]
     if frame then
-      frame.role = nil
+      frame.unit = nil
       frame:Hide()
     end
   end
@@ -1304,11 +1269,11 @@ end
 -- NpcStyle is the look of a friendly NPC: "<name> (<level>)" in the colour c ({ r, g, b }: the
 -- game's reaction colour, Core.ReactionColor), at npcsize and npcnamegap, the level always shown
 -- (keeplevel; level nil: not readable, the name alone), its subtitle on a line below the name, in
--- angle brackets like the game's own ("<Maître des gryphons>"; nil: none), and, when it has a role
--- (nil: none), the role's icon above the name (npciconsize).
-local function NpcStyle(role, compact, level, subtitle, c)
+-- angle brackets like the game's own ("<Maître des gryphons>"; nil: none), and, when icon is its
+-- unit token (nil: no icon), the game's cursor icon for it above the name (npciconsize).
+local function NpcStyle(icon, compact, level, subtitle, c)
   return {
-    kind = compact and "npccompact" or "npc", r = c[1], g = c[2], b = c[3], chevron = false, icon = role,
+    kind = compact and "npccompact" or "npc", r = c[1], g = c[2], b = c[3], chevron = false, icon = icon,
     size = Factor("npcsize"), scales = false, gap = Gap("npcnamegap"), level = level, keeplevel = true,
     subtitle = subtitle and ("<" .. subtitle .. ">") or nil, low = compact,
   }
@@ -1404,7 +1369,7 @@ local function Mark(plate, uf, style)
   end
   -- A pooled UnitFrame may carry the other shape from its previous plate.
   HideChevrons(plate, chevron)
-  -- The service NPCs' role icon, above the name like a chevron (never both).
+  -- The service NPCs' icon, above the name like a chevron (never both).
   if not (style.icon and ShowIcon(plate, uf, anchor, style.icon)) then
     HideIcon(plate)
   elseif lowAnchor and ShowIcon(plate, uf, lowAnchor, style.icon, iconCaches.low) then
@@ -1514,7 +1479,7 @@ end
 -- secret), so every text it switches is drawn beforehand and only alphas change: with the curve
 -- they get the bar's alpha or FullHealthAlpha, both possibly secret, applied, never compared.
 --
--- Friendly NPCs (ShowFullName's low copy, rec.low): the name and subtitle (and role icon) are shown
+-- Friendly NPCs (ShowFullName's low copy, rec.low): the name and subtitle (and service icon) are shown
 -- either above the health bar, where Blizzard puts its name (rec.text, rec.sub, iconCaches.high),
 -- or in the faded bar's place (rec.lowtext, rec.lowsub, iconCaches.low): low while the bar is
 -- hidden, high while it is shown, so the name never covers the bar. With the curve the high copy
@@ -1902,14 +1867,15 @@ local function Apply(uf, unit, restore)
     Uncompact(uf)
     Mark(uf, uf, HostileStyle(true, info))
   elseif mode == "npc" then
-    -- A friendly NPC: "<name> (<level>)", its subtitle below, the role icon above when it has one
-    -- (and npcicons is on); with npccompact, the health bar only while hurt, the target included.
+    -- A friendly NPC: "<name> (<level>)", its subtitle below, the game's cursor icon above when it
+    -- has one (and npcicons is on); with npccompact, the health bar only while hurt, the target
+    -- included.
     local compact = Flag("npccompact")
-    local role = Core.ServiceNPC(info, ModeSettings()) and info.service or nil
+    local icon = Core.ServiceNPC(info, ModeSettings()) and unit or nil
     local npcLevel = Core.UnitLevel(unitAPI, unit)
     local subtitle = Core.SubtitleLine(Core.TooltipSubtitle(unitAPI, unit), npcLevel)
     local r, g, b = Core.ReactionColor(unitAPI, unit)
-    Mark(uf, uf, NpcStyle(role, compact, npcLevel, subtitle, r and { r, g, b } or Core.DEFAULT_NPC_COLOR))
+    Mark(uf, uf, NpcStyle(icon, compact, npcLevel, subtitle, r and { r, g, b } or Core.DEFAULT_NPC_COLOR))
     if compact then
       Compact(uf, uf, unit, nil, Core.DEFAULT_FACTOR)
     else
@@ -2929,7 +2895,7 @@ local function BuildPanel()
       end
     end
   end)
-  -- "(Beta)": the role detection is still being developed (shipped list, subtitles, learning).
+  -- "(Beta)": the icon now comes from the game's cursor icon (0.25.0), not verified in game yet.
   local servicesBox = Checkbox(L("show_icons") .. " (Beta)", NPC_Y - 72, function(v) SetFlag("npcicons", v) end)
   local serviceCompactBox = Checkbox(L("compact"), NPC_Y - 72, function(v) SetFlag("npccompact", v) end, 260)
   sliders[#sliders + 1] = { "npcsize", Slider(L("text_size"), NPC_Y - 114, "npcsize") }
@@ -2952,7 +2918,7 @@ local function BuildPanel()
       end
     end
   end, 260)
-  -- The role icon's opacity, below the icon size (created last: the specs find sliders by creation
+  -- The service icon's opacity, below the icon size (created last: the specs find sliders by creation
   -- order; the Friendly NPCs group is 270 high for it).
   sliders[#sliders + 1] = { "npciconalpha", Slider(L("icon_alpha"), NPC_Y - 234, "npciconalpha") }
 
@@ -3248,58 +3214,6 @@ for _, event in ipairs({ "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED", "QUEST_AC
   handlers[event] = ScheduleFriendRefresh
 end
 
--- Service NPCs: the windows an NPC opens tell its role for sure (a merchant who repairs, a flight
--- master...). The role is learned by creature ID (the "npc" unit's GUID, readable during the
--- interaction) into GroupChevronDB.npcroles, only while the feature is on, and the plates are
--- re-checked (same coalesced refresh). Both the classic events and the interaction manager's are
--- listened to (whichever the client has; an unknown event just fails its pcall RegisterEvent).
-local function LearnFromNPC(kind)
-  if type(db) ~= "table" or not Enabled() or not Flag("npcicons") then
-    return
-  end
-  local id = Core.NpcID(Try(UnitGUID, "npc"))
-  -- A merchant who repairs, a trainer who teaches a profession (unverified on the Forever client:
-  -- without the function, every trainer counts as a class trainer).
-  local more = false
-  if kind == "merchant" then
-    more = Try(CanMerchantRepair) == true
-  elseif kind == "trainer" then
-    more = Try(IsTradeskillTrainer) == true
-  end
-  if Core.LearnRole(db.npcroles, id, Core.InteractionRole(kind, more)) then
-    ScheduleFriendRefresh()
-  end
-end
-
-for event, kind in pairs({ MERCHANT_SHOW = "merchant", TAXIMAP_OPENED = "taxi", BANKFRAME_OPENED = "banker",
-  AUCTION_HOUSE_SHOW = "auctioneer", TRAINER_SHOW = "trainer", PET_STABLE_SHOW = "stable",
-  CONFIRM_BINDER = "binder" }) do
-  handlers[event] = function()
-    LearnFromNPC(kind)
-  end
-end
-
--- INTERACTION_TYPES: the names in Enum.PlayerInteractionType of the windows above.
-local INTERACTION_TYPES = {
-  Merchant = "merchant", TaxiNode = "taxi", Banker = "banker", Auctioneer = "auctioneer", Trainer = "trainer",
-  StableMaster = "stable", Binder = "binder",
-}
-
-function handlers.PLAYER_INTERACTION_MANAGER_FRAME_SHOW(interaction)
-  interaction = Readable(interaction)
-  local types = Field(_G.Enum, "PlayerInteractionType")
-  if interaction == nil or type(types) ~= "table" then
-    return
-  end
-  for name, kind in pairs(INTERACTION_TYPES) do
-    local v = Field(types, name)
-    if v ~= nil and v == interaction then
-      LearnFromNPC(kind)
-      return
-    end
-  end
-end
-
 function handlers.NAME_PLATE_UNIT_REMOVED(unit)
   local plate = PlateForUnit(Readable(unit))
   local uf = type(plate) == "table" and UnitFrameOf(plate)
@@ -3404,20 +3318,32 @@ end
 
 -- SERVICE_SOURCE_NAMES are the sources of Core.ServiceLookup, as /gchev prints them.
 local SERVICE_SOURCE_NAMES = {
-  learned = "learned from its window",
-  shipped = "shipped with the addon",
-  subtitle = "subtitle",
-  none = "none",
+  cursor = "the game has a cursor icon for it",
+  none = "the game has no cursor icon for it",
+  missing = "no SetUnitCursorTexture on this client",
 }
 
--- ServiceText says whether unit counts as a service NPC, its role and where the role comes from,
--- e.g. "target service NPC: yes, flight (subtitle)".
+-- ServiceText says whether unit counts as a service NPC and why, e.g. "target service NPC: yes
+-- (the game has a cursor icon for it)".
 local function ServiceText(unit, what)
   local info = Info(unit)
   local yes = Core.ServiceNPC(info, ModeSettings())
-  return string.format("%s service NPC: %s, %s (%s; subtitle %q)", what, yes and "yes" or "no",
-    tostring(info.service or "no role"), SERVICE_SOURCE_NAMES[info.serviceSource] or "not asked",
-    tostring(Core.TooltipSubtitle(unitAPI, unit) or ""))
+  return string.format("%s service NPC: %s (%s)", what, yes and "yes" or "no",
+    SERVICE_SOURCE_NAMES[info.serviceSource] or "not asked")
+end
+
+-- CursorIconText describes the cursor icon the client gives unit, as put on a hidden texture: the
+-- texture's file, file ID and atlas (to tell which picture each kind of NPC gets), e.g.
+-- "cursor icon: yes, texture 136243, file ID 136243, atlas none".
+local function CursorIconText(unit)
+  local tex = unitAPI.GetCursorProbe()
+  if tex == nil or not Core.CursorIcon(unitAPI, tex, unit) then
+    return "cursor icon: no"
+  end
+  return string.format("cursor icon: yes, texture %s, file ID %s, atlas %s",
+    tostring(Readable(Method(tex, "GetTexture")) or "unreadable"),
+    tostring(Readable(Method(tex, "GetTextureFileID")) or "unreadable"),
+    tostring(Readable(Method(tex, "GetAtlas")) or "none"))
 end
 
 -- ClassText gives unit's class token and class colour, and the colour its name gets, e.g.
@@ -3492,23 +3418,14 @@ local function SlashStatus()
     .. "partyquestnamegap %d, %d plate(s) marked; %s", Core.FormatColor(PartyQuest.Color()),
     tostring(Factor("partyquestchevsize")), tostring(Factor("partyquestsize")), Gap("partyquestnamegap"),
     partyQuests, PartyQuest.Text("target", "target")))
-  local learned = 0
-  for _ in pairs(type(db.npcroles) == "table" and db.npcroles or {}) do
-    learned = learned + 1
-  end
-  local shipped = 0
-  for _ in pairs(Core.SHIPPED_ROLES) do
-    shipped = shipped + 1
-  end
   local plates = NpcPlates()
   Print(string.format("friendly NPCs: icons %s, compact %s, npcsize %s, npcnamegap %d, npciconsize %s, "
-    .. "npciconalpha %s, friendly NPC nameplates %s, interaction soft target %s, %d role(s) learned, "
-    .. "%d shipped, %d plate(s) marked; %s",
+    .. "npciconalpha %s, friendly NPC nameplates %s, interaction soft target %s, %d plate(s) marked; %s",
     Flag("npcicons") and "on" or "off",
     Flag("npccompact") and "on" or "off", tostring(Factor("npcsize")), Gap("npcnamegap"),
     tostring(Factor("npciconsize")), tostring(Factor("npciconalpha")),
     plates == nil and "unknown" or (plates and "on" or "off"),
-    SoftInteract.Get() == nil and "unknown" or (SoftInteract.Get() and "on" or "off"), learned, shipped, services,
+    SoftInteract.Get() == nil and "unknown" or (SoftInteract.Get() and "on" or "off"), services,
     ServiceText("target", "target")))
   Print(string.format("name font: %s", tostring(db.font)))
   local c = 0
@@ -3531,7 +3448,6 @@ local function SlashStatus()
     .. " | font default|outline|chat|large|game13"
     .. " | npcplates on|off | softinteract on|off | npcicons on|off | npccompact on|off | npcsize 1-3"
     .. " | npcnamegap -40-40 | npciconsize 1-15 | npciconalpha 0.1-1"
-    .. " | icon [<role> <texture or atlas>|default]"
     .. " | reset | options | debug [all]")
 end
 
@@ -3745,7 +3661,7 @@ local function SlashDebug(arg)
   end
   Print("debug: " .. PartyQuest.Text(unit, "target"))
   ScaleDebug(plate, uf, fs0)
-  Print("debug: " .. ServiceText(unit, "target"))
+  Print("debug: " .. ServiceText(unit, "target") .. "; " .. CursorIconText(unit))
   Print("debug: " .. ClassText(unit))
   -- Blizzard's name on this plate, and whether ours covers it (enemies without a name: Blizzard's
   -- alpha 0 and "covered: no" would be a fade we failed to give back).
@@ -3794,57 +3710,6 @@ local function SlashDebug(arg)
   for _, part in ipairs(parts) do
     Print(string.format("debug:   %s (%s)", PartLabel(part, tables), tostring(Method(part, "GetObjectType") or "?")))
   end
-end
-
--- SlashIcon (/gchev icon [role [name|default]]) lists the role icons, or sets one: a texture path
--- (Interface\Icons\...) or an atlas name the client has; "default" gives the role its own back.
-local function SlashIcon(arg)
-  local role, name = arg:match("^(%S*)%s*(.-)%s*$")
-  role = (role or ""):lower()
-  if role == "" then
-    for _, r in ipairs(Core.ROLES) do
-      local chosen = db.roleicons[r.key]
-      Print(string.format("icon %s: %s%s", r.key, IconName(r.key), chosen and " (yours)" or ""))
-    end
-    Print("/gchev icon <role> <texture or atlas> | /gchev icon <role> default")
-    return
-  end
-  if not Core.ValidRole(role) then
-    local keys = {}
-    for _, r in ipairs(Core.ROLES) do
-      keys[#keys + 1] = r.key
-    end
-    Print(string.format("unknown role %q: use %s; nothing changed", role, table.concat(keys, " | ")))
-    return
-  end
-  if name == "" then
-    Print(string.format("icon %s: %s", role, IconName(role)))
-    return
-  end
-  if name:lower() == "default" then
-    db.roleicons[role] = nil
-    Changed()
-    Print(string.format("icon %s: %s (default)", role, IconName(role)))
-    return
-  end
-  if not Core.ValidIconName(name) then
-    Print(string.format("invalid icon %q: use a texture path (Interface\\Icons\\...) or an atlas name; "
-      .. "nothing changed", name))
-    return
-  end
-  if not Core.IsTexturePath(name) then
-    local known = AtlasKnown(name)
-    if known == false then
-      Print(string.format("this client has no atlas %q; nothing changed", name))
-      return
-    elseif known == nil then
-      Print("this client cannot check atlas names: use a texture path; nothing changed")
-      return
-    end
-  end
-  db.roleicons[role] = name
-  Changed()
-  Print(string.format("icon %s: %s", role, name))
 end
 
 local function Slash(msg)
@@ -4000,7 +3865,8 @@ local function Slash(msg)
     end
     Print("compact " .. (db.compact and "on" or "off"))
   elseif cmd == "icon" or cmd == "icons" then
-    SlashIcon(arg)
+    -- Removed in 0.25.0: the icon is the game's own cursor icon for the NPC.
+    Print("/gchev icon is gone: the friendly NPCs' icon is now the game's own cursor icon; nothing changed")
   elseif cmd == "npcplates" then
     if arg == "" then
       local on = NpcPlates()

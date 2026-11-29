@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs the same checks as the CI, from the repository root: the shipped NPC roles in their
-# generated form, luacheck, and the busted specs. Installs the Lua tooling first when it is missing
-# (Debian / Ubuntu: apt; elsewhere it says what to install).
+# Runs the same checks as the CI, from the repository root: luacheck and the busted specs.
+# Installs the Lua tooling first when it is missing (Debian / Ubuntu: apt; elsewhere it says what
+# to install).
 #
 # Usage: tools/check.sh [--no-install]
 set -euo pipefail
@@ -23,8 +23,6 @@ if [ "${#missing[@]}" -gt 0 ]; then
   $sudo apt-get install -y -qq "${missing[@]}"
 fi
 
-echo "== Shipped NPC roles"
-python3 tools/npc_roles.py --check
 echo "== luacheck"
 luacheck .
 echo "== busted"

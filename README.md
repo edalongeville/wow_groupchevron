@@ -1,6 +1,6 @@
 # GroupChevron
 
-A World of Warcraft addon (Interface 16001, WoW: Forever client) that makes the members of your party or raid easy to spot in a crowd. Standalone: no dependency on any other addon, nothing uploaded. Besides its settings, the only thing it saves is the role of the NPCs whose windows you open (see Service NPCs below).
+A World of Warcraft addon (Interface 16001, WoW: Forever client) that makes the members of your party or raid easy to spot in a crowd. Standalone: no dependency on any other addon, nothing uploaded. It saves nothing but its settings.
 
 ## Features
 
@@ -19,7 +19,7 @@ The addon is still being tested.
 - Colors names by class
 - Displays friendlies' (non-grouped players') health bars only when below 100%
 - Shows every friendly player's guild on a second line below the name ("<Guild name>"), in the name's colour
-- Friendly NPCs (**Friendly NPCs** section of the options): a role icon above flight masters, innkeepers, bankers, auctioneers, stable masters, class and profession trainers, repairers and vendors (`/gchev npcicons on|off`, `/gchev npciconsize 1-15`, default 5; opacity `/gchev npciconalpha 0.1-1`, default 0.8), "<name> (<level>)" in the game's reaction colour (green friendly, yellow neutral) with the NPC's subtitle on a line below it ("<Maître des gryphons>"), every friendly NPC's plate down to that, with the health bar only while hurt, the target included, and the name moved down into the hidden health bar's place (back above the bar while it shows) (`/gchev npccompact on|off`, on by default), their name's text size (`/gchev npcsize 1-3`) and height (`/gchev npcnamegap -40-40`, default -20). All of it needs the game's friendly NPC nameplates: `/gchev npcplates on` (or the first checkbox of that section) turns them on; the addon never changes that setting by itself. The role comes from the windows an NPC opens for you (learned once, then shown on every visit) and, on English and French clients, from its subtitle ("<Gryphon Master>", "<Maître des gryphons>"). `/gchev icon` lists the icon of each role, and `/gchev icon <role> <texture or atlas>` changes one (an atlas name is checked against the client; `default` gives the role its own icon back)
+- Friendly NPCs (**Friendly NPCs** section of the options): above every NPC the game shows a service cursor for (flight master, innkeeper, banker, trainer, repairer, vendor, ...), the game's own icon for it, the one a gamepad shows above the NPC in front of you (`/gchev npcicons on|off`, `/gchev npciconsize 1-15`, default 5; opacity `/gchev npciconalpha 0.1-1`, default 0.8), "<name> (<level>)" in the game's reaction colour (green friendly, yellow neutral) with the NPC's subtitle on a line below it ("<Maître des gryphons>"), every friendly NPC's plate down to that, with the health bar only while hurt, the target included, and the name moved down into the hidden health bar's place (back above the bar while it shows) (`/gchev npccompact on|off`, on by default), their name's text size (`/gchev npcsize 1-3`) and height (`/gchev npcnamegap -40-40`, default -20). All of it needs the game's friendly NPC nameplates: `/gchev npcplates on` (or the first checkbox of that section) turns them on; the addon never changes that setting by itself. The icon is drawn by the client itself (`SetUnitCursorTexture`), in any client language, for every NPC, with nothing learned or shipped; an NPC with two services shows the one the game picks
 - Opens its options from the game's add-on menu under the minimap's calendar (or with `/gchev options`)
 
 ## Layout
@@ -41,7 +41,7 @@ Lua 5.1, as in the WoW client. Keep logic that does not need the WoW API in `Cor
 tools/check.sh
 ```
 
-`tools/check.sh` runs what the CI runs (the shipped NPC roles in their generated form, luacheck, then the busted specs) and installs the Lua tooling first with apt if it is missing (`--no-install` to only check). Without the script: `luacheck . && busted --lua=lua5.1 spec`.
+`tools/check.sh` runs what the CI runs (luacheck, then the busted specs) and installs the Lua tooling first with apt if it is missing (`--no-install` to only check). Without the script: `luacheck . && busted --lua=lua5.1 spec`.
 
 Regenerate the textures from the repository root:
 
@@ -55,16 +55,6 @@ python3 tools/preview_backdrop_tga.py GroupChevron/backdrop.tga
 Bump `## Version` in `GroupChevron/GroupChevron.toc` with every change to the addon (patch for fixes, minor for features).
 
 To release, run **Actions -> Release -> Run workflow** on main: it releases the `## Version` already committed in the `.toc` (nothing to choose) and fails if that version has already been released. "Dry run" only checks and tests.
-
-## Shipped NPC roles
-
-`GroupChevron/NpcRoles.lua` holds the friendly NPC roles shipped with the addon (creature ID -> role), so NPCs get their icon before anyone opens their window. To add the roles learned in game, close the game, then from the repository root:
-
-```bash
-python3 tools/npc_roles.py "<WoW>/_forever_/WTF/Account/<ACCOUNT>/SavedVariables/GroupChevron.lua"
-```
-
-Several files can be given at once (other accounts, other players). Their roles are merged into `NpcRoles.lua`; when two disagree, the better role wins, in the order of `Core.ROLES`. Never edit `NpcRoles.lua` by hand: CI checks it is in the generated form (`python3 tools/npc_roles.py --check`). Commit it with a `## Version` bump like any change to the addon.
 
 ## Disclaimer
 

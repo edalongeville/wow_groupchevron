@@ -57,6 +57,7 @@ local function newRegion()
   function r:SetVertexColor(cr, cg, cb, ca) self.vertex = { cr, cg, cb, ca } end
   function r:SetTexCoord(...) self.texcoord = { ... } end
   function r:SetAtlas(name) self.atlas, self.texture = name, nil end
+  function r:GetTexture() return self.texture end
   return r
 end
 
@@ -316,16 +317,10 @@ local function load(opts)
   setmetatable(env, { __index = _G })
 
   local ns = {}
-  for _, file in ipairs({ "GroupChevron/NpcRoles.lua", "GroupChevron/Core.lua", "GroupChevron/QuestMarks.lua",
-    "GroupChevron/GroupChevron.lua" }) do
+  for _, file in ipairs({ "GroupChevron/Core.lua", "GroupChevron/QuestMarks.lua", "GroupChevron/GroupChevron.lua" }) do
     local chunk = assert(loadfile(file))
     setfenv(chunk, env)
     chunk("GroupChevron", ns)
-    -- opts.shipped stands for the roles shipped with the addon (NpcRoles.lua); the specs never
-    -- depend on the real list, which grows with every import.
-    if file == "GroupChevron/NpcRoles.lua" then
-      ns.NpcRoles = opts.shipped or {}
-    end
   end
   env.frames, env.printed, env.hooks, env.world = frames, printed, hooks, world
   env.fire = function(event, ...)
@@ -3750,20 +3745,37 @@ describe("GroupChevron", function()
 
   describe("service NPCs", function()
     local NPC_GUID = "Creature-0-4372-0-1-352-0000ABCDEF"
+    local TAXI, INN = "Interface\\Cursor\\Taxi", "Interface\\Cursor\\Innkeeper"
+    -- The game's cursor for the specs' NPCs when npc.cursor is not given: flight masters get the
+    -- taxi cursor, innkeepers the inn one, any other NPC none.
+    local SUBTITLE_CURSORS = { ["Gryphon Master"] = TAXI, ["Maître des gryphons"] = TAXI, Innkeeper = INN }
 
     -- npcClient returns load options for a client where nameplate5 is a friendly NPC (creature
-    -- 352) whose tooltip subtitle is npc.subtitle, the "npc" unit (an open window) is the same
-    -- creature, CanMerchantRepair answers npc.repair and the friendly NPC plates setting is
-    -- npc.cvar ("1", "0" or nil: missing).
+    -- 352) whose tooltip subtitle is npc.subtitle, SetUnitCursorTexture puts the cursor texture
+    -- npc.cursor (else SUBTITLE_CURSORS[npc.subtitle]; "none": no cursor) on the texture for
+    -- nameplate5 and target (npc.calls records its arguments), and the friendly NPC plates
+    -- setting is npc.cvar ("1", "0" or nil: missing).
     local function npcClient(npc, saved)
+      npc.calls = {}
       local overrides = {
         UnitGUID = function(unit)
-          if unit == "nameplate5" or unit == "npc" then
+          if unit == "nameplate5" then
             return NPC_GUID
           end
           return "Player-" .. tostring(unit)
         end,
-        GetLocale = function() return npc.locale or "enUS" end,
+        SetUnitCursorTexture = function(tex, unit, ...)
+          npc.calls[#npc.calls + 1] = { tex, unit, ... }
+          local cursor = npc.cursor
+          if cursor == nil then
+            cursor = SUBTITLE_CURSORS[npc.subtitle]
+          end
+          if cursor == nil or cursor == "none" or (unit ~= "nameplate5" and unit ~= "target") then
+            return false
+          end
+          tex:SetTexture(cursor)
+          return true
+        end,
         C_TooltipInfo = {
           GetUnit = function(unit)
             if unit ~= "nameplate5" then
@@ -3772,8 +3784,6 @@ describe("GroupChevron", function()
             return { lines = { { leftText = "Thor" }, npc.subtitle and { leftText = npc.subtitle } or nil } }
           end,
         },
-        CanMerchantRepair = function() return npc.repair end,
-        IsTradeskillTrainer = function() return npc.tradeskill end,
         InCombatLockdown = function() return npc.combat == true end,
         C_CVar = {
           GetCVar = function(name)
@@ -3794,16 +3804,6 @@ describe("GroupChevron", function()
             end
           end,
         },
-        Enum = { PlayerInteractionType = { Merchant = 5, TaxiNode = 6 } },
-        -- The atlases of the Forever build (1.60.1.70959) the defaults use, plus "FlightMaster".
-        C_Texture = {
-          GetAtlasInfo = function(name)
-            local known = { FlightMaster = true, flightmaster = true, innkeeper = true, banker = true,
-              auctioneer = true, stablemaster = true, class = true, profession = true, repair = true,
-              ["levelup-icon-bag"] = true }
-            return known[name] and { width = 32 } or nil
-          end,
-        },
       }
       -- The friendly NPC options start from their defaults (compact on, icon size 5).
       saved = saved or {}
@@ -3820,7 +3820,7 @@ describe("GroupChevron", function()
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
     end
 
-    -- icon returns the role icon frame on a plate's UnitFrame and its texture, if any.
+    -- icon returns the icon frame on a plate's UnitFrame and its texture, if any.
     local function icon(env, plate)
       for _, f in ipairs(env.frames) do
         if f.parent == plate.UnitFrame and f.tex then
@@ -3830,17 +3830,15 @@ describe("GroupChevron", function()
       return nil
     end
 
-    it("puts the role icon above a flight master's name and shows its name only", function()
+    it("puts the game's cursor icon above a flight master's name and shows its name only", function()
       local env = load(npcClient({ subtitle = "Gryphon Master" }))
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
       local uf = plate.UnitFrame
       local frame, texture = icon(env, plate)
       assert.is_true(frame.shown)
-      assert.are.equal("flightmaster", texture)
+      assert.are.equal(TAXI, texture)
       assert.are.equal(30, frame.w) -- 6 x the default npciconsize 5
-      -- An atlas of the client's point-of-interest icons.
-      assert.are.equal("flightmaster", frame.tex.atlas)
       -- Above our own name, in the default green: this client has no UnitSelectionColor.
       local label = env.label(plate)
       assert.are.equal(label, frame.points[1][2])
@@ -3854,61 +3852,40 @@ describe("GroupChevron", function()
       assert.is_false(printedContains(env, "error in"))
     end)
 
-    it("reads a French client's subtitle as the game spells it", function()
-      local env = load(npcClient({ subtitle = "Maître des gryphons", locale = "frFR" }, { npccompact = false }))
+    it("asks the game for the plate unit's cursor icon, the gamepad one, whatever the subtitle says", function()
+      local npc = { subtitle = "Gryphon Master", cursor = INN }
+      local env = load(npcClient(npc, { npccompact = false }))
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
       local frame, texture = icon(env, plate)
       assert.is_true(frame.shown)
-      assert.are.equal("flightmaster", texture)
+      assert.are.equal(INN, texture)
+      -- Every call: a texture, the plate's unit, the default style, no low-priority cursors, the
+      -- gamepad icon.
+      assert.is_true(#npc.calls >= 2) -- the probe (the plate's mode), then the plate's own texture
+      for _, c in ipairs(npc.calls) do
+        assert.are.equal("nameplate5", c[2])
+        assert.are.same({ nil, nil, true }, { c[3], c[4], c[5] })
+      end
+      assert.are.equal(frame.tex, npc.calls[#npc.calls][1])
+      assert.are_not.equal(frame.tex, npc.calls[1][1])
     end)
 
-    it("shows the roles shipped with the addon, and lets learned roles improve them", function()
-      local opts = npcClient({ repair = true })
-      opts.shipped = { [352] = "vendor", [7] = "bogus" }
-      local env = load(opts)
+    it("drops the roles saved by older builds, and says /gchev icon is gone", function()
+      local env = load(npcClient({ subtitle = "Gryphon Master" },
+        { npcroles = { [352] = "vendor" }, roleicons = { flight = "FlightMaster" } }))
+      assert.is_nil(env.GroupChevronDB.npcroles)
+      assert.is_nil(env.GroupChevronDB.roleicons)
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
-      assert.are.equal("levelup-icon-bag", select(2, icon(env, plate)))
-      -- The same merchant opens its window: it repairs, the better role wins.
-      env.fire("MERCHANT_SHOW")
-      env.runTimers()
-      assert.are.equal("repair", select(2, icon(env, plate)))
-      env.slash("")
-      assert.is_true(printedContains(env, "1 role(s) learned, 1 shipped"))
-      env.world.target = "nameplate5"
-      env.world.plates.target = plate
-      env.GroupChevronDB.npcroles[352] = nil
-      env.slash("debug")
-      assert.is_true(printedContains(env, "(shipped with the addon;"))
-    end)
-
-    it("lets the player pick a role's icon: an atlas the client has, or a texture path", function()
-      local env = load(npcClient({ subtitle = "Gryphon Master" }))
-      local plate = newTreePlate("nameplate5")
-      showNPC(env, plate)
-      local frame = icon(env, plate)
+      assert.are.equal(TAXI, select(2, icon(env, plate)))
       env.slash("icon flight FlightMaster")
-      assert.are.equal("FlightMaster", env.GroupChevronDB.roleicons.flight)
-      assert.are.equal("FlightMaster", frame.tex.atlas)
-      assert.is_true(frame.shown)
-      -- An atlas the client does not have, an unknown role or a bad name: refused.
-      env.slash("icon flight NoSuchAtlas")
-      assert.is_true(printedContains(env, "no atlas \"NoSuchAtlas\""))
-      env.slash("icon wizard FlightMaster")
-      assert.is_true(printedContains(env, "unknown role"))
-      env.slash("icon flight bad name!")
-      assert.are.equal("FlightMaster", env.GroupChevronDB.roleicons.flight)
-      -- A texture path, shown whole unless it is an Interface\Icons one.
-      env.slash("icon flight Interface\\Minimap\\Tracking\\FlightMaster")
-      assert.are.equal("Interface\\Minimap\\Tracking\\FlightMaster", frame.tex.texture)
-      assert.are.same({ 0, 1, 0, 1 }, frame.tex.texcoord)
-      -- Back to the default; /gchev icon lists them all.
-      env.slash("icon flight default")
-      assert.is_nil(env.GroupChevronDB.roleicons.flight)
-      assert.are.equal("flightmaster", frame.tex.atlas)
-      env.slash("icon")
-      assert.is_true(printedContains(env, "icon vendor: levelup-icon-bag"))
+      assert.is_true(printedContains(env, "/gchev icon is gone"))
+      assert.is_nil(env.GroupChevronDB.roleicons)
+      -- The windows NPCs open teach nothing any more.
+      env.fire("MERCHANT_SHOW")
+      env.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 5)
+      assert.is_nil(env.GroupChevronDB.npcroles)
       assert.is_false(printedContains(env, "error in"))
     end)
 
@@ -4008,7 +3985,7 @@ describe("GroupChevron", function()
       assert.are.equal(-4, sub.points[1][5])
       assert.are.equal("TOP", name.points[1][3])
       assert.are.equal(hex(high.color), hex(name.color))
-      assert.are.equal("flightmaster", lowIcon.tex.atlas)
+      assert.are.equal(TAXI, lowIcon.tex.texture)
       -- Full health (no health curve on this client): the low copy shows, the high one is faded.
       assert.are.same({ 1, 1, 1 }, { name.alpha, sub.alpha, lowIcon.alpha })
       assert.are.same({ 0, 0 }, { high.alpha, highIcon.alpha })
@@ -4090,15 +4067,15 @@ describe("GroupChevron", function()
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
       local frame, texture = icon(env, plate)
-      assert.are.equal("innkeeper", texture)
+      assert.are.equal(INN, texture)
       assert.are.equal(12, frame.w)
       assert.is_nil(plate.UnitFrame.HealthBarsContainer.alpha)
       env.slash("npciconsize 4")
       assert.are.equal(24, frame.w)
     end)
 
-    it("shows every friendly NPC's name only, role or not, with the icons off too", function()
-      -- No role: name only, no icon.
+    it("shows every friendly NPC's name only, icon or not, with the icons off too", function()
+      -- No cursor icon: name only, no icon.
       local env = load(npcClient({ subtitle = "Level 12" }))
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
@@ -4107,16 +4084,16 @@ describe("GroupChevron", function()
       assert.are.equal(0, plate.UnitFrame.HealthBarsContainer.alpha)
 
       -- Icons off, compact on (seen in game: the health bar stayed): name only, no icon.
-      env = load(npcClient({ subtitle = "Gryphon Master", repair = true }, { npcicons = false }))
+      local npc = { subtitle = "Gryphon Master" }
+      env = load(npcClient(npc, { npcicons = false }))
       plate = newTreePlate("nameplate5")
       showNPC(env, plate)
       frame = icon(env, plate)
       assert.is_true(frame == nil or frame.shown == false)
       assert.are.equal(0, plate.UnitFrame.HealthBarsContainer.alpha)
       assert.is_not_nil(env.label(plate))
-      -- Nothing is learned while the icons are off.
-      env.fire("MERCHANT_SHOW")
-      assert.are.same({}, env.GroupChevronDB.npcroles)
+      -- The game is not even asked while the icons are off.
+      assert.are.equal(0, #npc.calls)
     end)
 
     it("leaves friendly NPCs alone with every option off, and sizes their names", function()
@@ -4137,46 +4114,31 @@ describe("GroupChevron", function()
       assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
     end)
 
-    it("learns the role from the windows an NPC opens, and shows it at once", function()
-      local npc = { repair = false }
-      local env = load(npcClient(npc))
+    it("follows the game's cursor icon when the plate is drawn again", function()
+      local npc = { cursor = "none" }
+      local env = load(npcClient(npc, { npccompact = false }))
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
-      assert.is_nil(icon(env, plate))
-      env.fire("MERCHANT_SHOW")
-      assert.are.equal("vendor", env.GroupChevronDB.npcroles[352])
-      env.runTimers()
+      assert.is_true(icon(env, plate) == nil or icon(env, plate).shown == false)
+      npc.cursor = TAXI
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
       local frame, texture = icon(env, plate)
       assert.is_true(frame.shown)
-      assert.are.equal("levelup-icon-bag", texture)
-      -- The same merchant can repair: the better role wins.
-      npc.repair = true
-      env.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 5)
-      env.runTimers()
-      assert.are.equal("repair", env.GroupChevronDB.npcroles[352])
-      assert.are.equal("repair", select(2, icon(env, plate)))
-      -- The interaction manager's taxi window: a flight master.
-      env.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 6)
-      assert.are.equal("flight", env.GroupChevronDB.npcroles[352])
-      -- An unknown window teaches nothing.
-      env.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 99)
-      assert.are.equal("flight", env.GroupChevronDB.npcroles[352])
-      -- Trainers: a profession trainer and a class trainer are two roles.
-      env.GroupChevronDB.npcroles[352] = nil
-      npc.tradeskill = true
-      env.fire("TRAINER_SHOW")
-      env.runTimers()
-      assert.are.equal("profession", env.GroupChevronDB.npcroles[352])
-      assert.are.equal("profession", select(2, icon(env, plate)))
-      env.GroupChevronDB.npcroles[352] = nil
-      npc.tradeskill = false
-      env.fire("TRAINER_SHOW")
-      env.runTimers()
-      assert.are.equal("trainer", env.GroupChevronDB.npcroles[352])
-      assert.are.equal("class", select(2, icon(env, plate)))
-      env.GroupChevronDB.npcroles[352] = "flight"
-      env.fire("PLAYER_INTERACTION_MANAGER_FRAME_SHOW", 99)
-      assert.are.equal("flight", env.GroupChevronDB.npcroles[352])
+      assert.are.equal(TAXI, texture)
+      npc.cursor = INN
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
+      assert.are.equal(INN, select(2, icon(env, plate)))
+      npc.cursor = "none"
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
+      assert.is_false(frame.shown)
+      -- A failing SetUnitCursorTexture: no icon, never an error.
+      local opts = npcClient({ subtitle = "Gryphon Master" })
+      opts.overrides.SetUnitCursorTexture = function() error("boom") end
+      env = load(opts)
+      plate = newTreePlate("nameplate5")
+      showNPC(env, plate)
+      frame = icon(env, plate)
+      assert.is_true(frame == nil or frame.shown == false)
       assert.is_false(printedContains(env, "error in"))
     end)
 
@@ -4306,7 +4268,8 @@ describe("GroupChevron", function()
       env.world.target = "nameplate5"
       env.world.plates.target = plate
       env.slash("debug")
-      assert.is_true(printedContains(env, "target service NPC: yes, flight (subtitle"))
+      assert.is_true(printedContains(env, "target service NPC: yes (the game has a cursor icon for it); "
+        .. "cursor icon: yes, texture Interface\\Cursor\\Taxi, file ID unreadable, atlas none"))
       assert.is_false(printedContains(env, "error in"))
     end)
   end)
