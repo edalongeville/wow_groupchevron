@@ -945,11 +945,13 @@ end
 -- preferGamepadIcon true). The addon does not know the role behind the icon, only that there is
 -- one: the client picks the picture (an NPC with two services shows one, the game's choice).
 
--- Generic cursors: the game shows them over NPCs that offer no service (seen in game while
--- testing 0.25.0: a guard got the gauntlet, the interact cursor, from the low-priority call).
--- A cursor whose texture or atlas name contains one of these words (any case) gives no icon. The
--- exact names were not seen yet: /gchev debug prints them.
-Core.GENERIC_CURSORS = { "interact", "speak", "point" }
+-- Skipped cursors give no icon. Generic ones: the game shows them over NPCs that offer no service
+-- (seen in game while testing 0.25.0: a guard got the gauntlet, the interact cursor, from the
+-- low-priority call). Quest ones ("?" and "!", seen in game too): the quest giver already has the
+-- game's own quest mark, so the icon would double it. A cursor whose texture or atlas name
+-- contains one of these words (any case) gives no icon. The exact names were not seen yet:
+-- /gchev debug prints them.
+Core.GENERIC_CURSORS = { "interact", "speak", "point", "quest" }
 
 -- CursorName returns the names tex was painted with, lowercased: every readable string that
 -- tex:GetTexture() and tex:GetAtlas() return, joined by spaces ("" when none). Seen in game:
