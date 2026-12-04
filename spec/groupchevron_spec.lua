@@ -3860,8 +3860,8 @@ describe("GroupChevron", function()
       local frame, texture = icon(env, plate)
       assert.is_true(frame.shown)
       assert.are.equal(INN, texture)
-      -- Every call: a texture, the plate's unit, the default style, no low-priority cursors, the
-      -- gamepad icon.
+      -- Every call: a texture, the plate's unit, the default style, no low-priority cursors (the
+      -- first answer is yes), the gamepad icon.
       assert.is_true(#npc.calls >= 2) -- the probe (the plate's mode), then the plate's own texture
       for _, c in ipairs(npc.calls) do
         assert.are.equal("nameplate5", c[2])
@@ -3869,6 +3869,25 @@ describe("GroupChevron", function()
       end
       assert.are.equal(frame.tex, npc.calls[#npc.calls][1])
       assert.are_not.equal(frame.tex, npc.calls[1][1])
+    end)
+
+    it("shows a flight master out of range, whose cursor is a low-priority one", function()
+      local UNABLE = "Crosshair_UnableTaxi_64"
+      local opts = npcClient({ subtitle = "Gryphon Master" }, { npccompact = false })
+      opts.overrides.SetUnitCursorTexture = function(tex, unit, _, lowPriority)
+        if unit ~= "nameplate5" or lowPriority ~= true then
+          return false
+        end
+        tex:SetTexture(UNABLE)
+        return true
+      end
+      local env = load(opts)
+      local plate = newTreePlate("nameplate5")
+      showNPC(env, plate)
+      local frame, texture = icon(env, plate)
+      assert.is_true(frame.shown)
+      assert.are.equal(UNABLE, texture)
+      assert.is_false(printedContains(env, "error in"))
     end)
 
     it("drops the roles saved by older builds, and says /gchev icon is gone", function()

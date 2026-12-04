@@ -945,17 +945,24 @@ end
 -- preferGamepadIcon true). The addon does not know the role behind the icon, only that there is
 -- one: the client picks the picture (an NPC with two services shows one, the game's choice).
 
--- CursorIcon puts on tex the icon of the game's cursor for unit (api.SetUnitCursorTexture(tex,
--- unit, nil, nil, true): the default style, no low-priority cursors, the gamepad icon as
--- Blizzard's own nameplates) and returns true; false when unit has none or it cannot be asked
--- (missing function, error, secret value, any answer but true).
+-- CursorIcon puts on tex the icon of the game's cursor for unit and returns true; false when unit
+-- has none or it cannot be asked (missing function, error, secret value, any answer but true). It
+-- asks api.SetUnitCursorTexture(tex, unit, nil, nil, true) first, as Blizzard's nameplates do
+-- (default style, the gamepad icon), then again with includeLowPriority true: seen in game
+-- (0.25.0 test), a flight master out of interaction range answers false the first way and true
+-- the second, with the "unable" taxi cursor (Crosshair_UnableTaxi_64). Blizzard never needs it:
+-- its soft target is always in range.
+local function askCursor(api, tex, unit, lowPriority)
+  local ok, has = pcall(api.SetUnitCursorTexture, tex, unit, nil, lowPriority, true)
+  return ok and not isSecret(api, has) and has == true
+end
+
 function Core.CursorIcon(api, tex, unit)
   if type(api) ~= "table" or type(api.SetUnitCursorTexture) ~= "function" or tex == nil or type(unit) ~= "string"
     or unit == "" or isSecret(api, unit) then
     return false
   end
-  local ok, has = pcall(api.SetUnitCursorTexture, tex, unit, nil, nil, true)
-  return ok and not isSecret(api, has) and has == true
+  return askCursor(api, tex, unit, nil) or askCursor(api, tex, unit, true)
 end
 
 -- TooltipSubtitle returns the second line of unit's tooltip (api.GetTooltipUnit(unit), i.e.

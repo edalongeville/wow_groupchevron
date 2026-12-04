@@ -2039,6 +2039,30 @@ describe("Core service NPCs", function()
     assert.is_true(c[5])
   end)
 
+  it("asks again with the low-priority cursors when the first answer is no", function()
+    -- Seen in game: a flight master out of range answers only with includeLowPriority.
+    local api = npcAPI(nil, nil, {})
+    api.SetUnitCursorTexture = function(...)
+      api.calls[#api.calls + 1] = { n = select("#", ...), ... }
+      return select(4, ...) == true
+    end
+    local tex = {}
+    assert.is_true(Core.CursorIcon(api, tex, "nameplate5"))
+    assert.are.equal(2, #api.calls)
+    assert.is_nil(api.calls[1][4])
+    assert.is_true(api.calls[2][4])
+    assert.are.equal(tex, api.calls[2][1])
+    assert.is_true(api.calls[2][5])
+    -- A yes the first time: asked once.
+    local once = npcAPI(nil, true)
+    assert.is_true(Core.CursorIcon(once, {}, "nameplate5"))
+    assert.are.equal(1, #once.calls)
+    -- No both times: false, asked twice.
+    local none = npcAPI(nil, false)
+    assert.is_false(Core.CursorIcon(none, {}, "nameplate5"))
+    assert.are.equal(2, #none.calls)
+  end)
+
   it("counts only an exact true, never an error, a secret or a missing function", function()
     assert.is_false(Core.CursorIcon(npcAPI(nil, false), {}, "nameplate5"))
     assert.is_false(Core.CursorIcon(npcAPI(nil, nil), {}, "nameplate5"))
