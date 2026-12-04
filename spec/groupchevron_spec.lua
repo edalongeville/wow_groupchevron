@@ -5120,7 +5120,8 @@ describe("GroupChevron", function()
     end
 
     it("shows the game nameplates on the Main page and on each own page, both in step", function()
-      local cvars = { nameplateShowEnemies = "1", nameplateShowFriends = "0", nameplateShowFriendlyNPCs = "1" }
+      -- The Forever client's names (its V and Shift+V bindings).
+      local cvars = { nameplateShowEnemies = "1", nameplateShowFriendlyPlayers = "0", nameplateShowFriendlyNpcs = "1" }
       local overrides, rec = plateClient(cvars)
       local env = load({ overrides = overrides })
       -- Created last: 12 to 16, after the 11 other checkboxes (the NPCs page's npcplates is the 8th).
@@ -5140,7 +5141,7 @@ describe("GroupChevron", function()
       -- Shift+V from a page: the game setting and the Main page's copy follow.
       playersFriends.checked = true
       playersFriends.scripts.OnClick(playersFriends)
-      assert.are.equal("1", cvars.nameplateShowFriends)
+      assert.are.equal("1", cvars.nameplateShowFriendlyPlayers)
       assert.is_true(mainFriends.checked)
       -- V from the Main page: the Quest mobs page's copy follows.
       mainEnemies.checked = false
@@ -5150,18 +5151,24 @@ describe("GroupChevron", function()
       -- The friendly NPCs: the NPCs page's box and the Main page's one.
       npcsNpcs.checked = false
       npcsNpcs.scripts.OnClick(npcsNpcs)
-      assert.are.equal("0", cvars.nameplateShowFriendlyNPCs)
+      assert.are.equal("0", cvars.nameplateShowFriendlyNpcs)
       assert.is_false(mainNpcs.checked)
       -- The keys (V) change the setting while the panel is open: CVAR_UPDATE shows it.
       cvars.nameplateShowEnemies = "1"
       env.fire("CVAR_UPDATE", "nameplateShowEnemies", "1")
       assert.is_true(mainEnemies.checked)
       assert.is_true(questsEnemies.checked)
+      cvars.nameplateShowFriendlyPlayers = "0"
+      env.fire("CVAR_UPDATE", "nameplateShowFriendlyPlayers", "0")
+      assert.is_false(mainFriends.checked)
+      assert.is_false(playersFriends.checked)
+      cvars.nameplateShowFriendlyPlayers = "1"
+      env.fire("CVAR_UPDATE", "nameplateShowFriendlyPlayers", "1")
       -- In combat: refused, said, and the boxes show the setting unchanged.
       cvars.combat = true
       mainFriends.checked = false
       mainFriends.scripts.OnClick(mainFriends)
-      assert.are.equal("1", cvars.nameplateShowFriends)
+      assert.are.equal("1", cvars.nameplateShowFriendlyPlayers)
       assert.is_true(mainFriends.checked)
       assert.is_true(printedContains(env,
         "friendly player nameplates not changed: the game does not allow it in combat"))
@@ -5169,6 +5176,7 @@ describe("GroupChevron", function()
     end)
 
     it("shows and sets the game nameplates with /gchev enemyplates, friendplates and npcplates", function()
+      -- An older client's name for the friendly players (nameplateShowFriends): still found.
       local cvars = { nameplateShowEnemies = "1", nameplateShowFriends = "0" }
       local overrides = plateClient(cvars)
       local env = load({ overrides = overrides })
@@ -5186,7 +5194,7 @@ describe("GroupChevron", function()
       assert.is_true(printedContains(env, "use /gchev enemyplates on or /gchev enemyplates off; nothing changed"))
       env.slash("npcplates on")
       assert.is_true(printedContains(env,
-        "this client has no friendly NPC nameplates setting (nameplateShowFriendlyNPCs)"))
+        "this client has no friendly NPC nameplates setting (nameplateShowFriendlyNpcs or nameplateShowFriendlyNPCs)"))
       cvars.combat = true
       env.slash("enemyplates on")
       assert.are.equal("0", cvars.nameplateShowEnemies)

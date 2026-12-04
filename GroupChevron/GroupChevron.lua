@@ -2027,15 +2027,25 @@ local function OnUpdateName(frame)
   ApplyAndSync(frame, unit, false)
 end
 
+-- The friendly player nameplates setting: nameplateShowFriendlyPlayers on the Forever client
+-- (Blizzard_FrameXML/Bindings_Standard.xml, the Shift+V binding), nameplateShowFriends on older
+-- clients; the first one the client has counts.
+local FRIEND_PLATES_CVARS = { "nameplateShowFriendlyPlayers", "nameplateShowFriends" }
+
 local function FriendlyPlatesOff()
-  local value
-  if type(C_CVar) == "table" then
-    value = Try(C_CVar.GetCVar, "nameplateShowFriends")
+  for _, name in ipairs(FRIEND_PLATES_CVARS) do
+    local value
+    if type(C_CVar) == "table" then
+      value = Try(C_CVar.GetCVar, name)
+    end
+    if value == nil then
+      value = Try(GetCVar, name)
+    end
+    if value ~= nil then
+      return value == "0"
+    end
   end
-  if value == nil then
-    value = Try(GetCVar, "nameplateShowFriends")
-  end
-  return value == "0"
+  return false
 end
 
 -- ---------------------------------------------------------------------------------------
@@ -2236,34 +2246,40 @@ end
 -- (/gchev enemyplates, friendplates, npcplates; the options panel), never by itself; not saved in
 -- GroupChevronDB. enemies: V by default (the quest hostiles need it on); friends: Shift+V
 -- (friendly players, the group members' chevrons included); npcs: the friendly NPCs (the service
--- icons need it on; unverified on the Forever client). One table, not top-level locals: the main
--- chunk is close to Lua 5.1's limit of 200 locals.
+-- icons need it on). cvars: the setting's names, the Forever client's first (its V and Shift+V
+-- bindings in Blizzard_FrameXML/Bindings_Standard.xml, its options in
+-- Blizzard_SettingsDefinitions_Frame/Nameplates.lua), then older clients'; the first one the client
+-- has is read and set. One table, not top-level locals: the main chunk is close to Lua 5.1's limit
+-- of 200 locals.
 local GamePlates = {
-  enemies = { cvar = "nameplateShowEnemies", cmd = "enemyplates", what = "enemy nameplates" },
-  friends = { cvar = "nameplateShowFriends", cmd = "friendplates", what = "friendly player nameplates" },
-  npcs = { cvar = "nameplateShowFriendlyNPCs", cmd = "npcplates", what = "friendly NPC nameplates" },
+  enemies = { cvars = { "nameplateShowEnemies" }, cmd = "enemyplates", what = "enemy nameplates" },
+  friends = { cvars = FRIEND_PLATES_CVARS, cmd = "friendplates", what = "friendly player nameplates" },
+  npcs = { cvars = { "nameplateShowFriendlyNpcs", "nameplateShowFriendlyNPCs" }, cmd = "npcplates",
+    what = "friendly NPC nameplates" },
   -- In the order the panel and /gchev list them.
   ORDER = { "enemies", "friends", "npcs" },
 }
 
 -- GamePlates.Get returns true or false for the setting key ("enemies", "friends", "npcs"), or nil
--- when the client does not have it (or it cannot be read).
+-- when the client does not have it (or it cannot be read), and the name of the CVar read.
 function GamePlates.Get(key)
   local def = GamePlates[key]
   if type(def) ~= "table" then
     return nil
   end
-  local value
-  if type(C_CVar) == "table" then
-    value = Try(C_CVar.GetCVar, def.cvar)
-  end
-  if value == nil then
-    value = Try(GetCVar, def.cvar)
-  end
-  if value == "1" then
-    return true
-  elseif value == "0" then
-    return false
+  for _, name in ipairs(def.cvars) do
+    local value
+    if type(C_CVar) == "table" then
+      value = Try(C_CVar.GetCVar, name)
+    end
+    if value == nil then
+      value = Try(GetCVar, name)
+    end
+    if value == "1" then
+      return true, name
+    elseif value == "0" then
+      return false, name
+    end
   end
   return nil
 end
@@ -2282,14 +2298,15 @@ function GamePlates.Set(key, value)
   if Try(InCombatLockdown) == true then
     return false, "combat"
   end
-  if GamePlates.Get(key) == nil then
+  local current, name = GamePlates.Get(key)
+  if current == nil then
     return false, "missing"
   end
   local set = Field(C_CVar, "SetCVar")
   if type(set) ~= "function" then
     set = SetCVar
   end
-  if type(set) ~= "function" or not pcall(set, def.cvar, value and "1" or "0") or GamePlates.Get(key) ~= value then
+  if type(set) ~= "function" or not pcall(set, name, value and "1" or "0") or GamePlates.Get(key) ~= value then
     return false, "failed"
   end
   Changed()
@@ -2315,7 +2332,8 @@ end
 local NPC_PLATES_REFUSED = {
   invalid = "use /gchev npcplates on or /gchev npcplates off",
   combat = "the game does not allow it in combat: try again out of combat",
-  missing = "this client has no friendly NPC nameplates setting (" .. GamePlates.npcs.cvar .. ")",
+  missing = "this client has no friendly NPC nameplates setting (" .. table.concat(GamePlates.npcs.cvars, " or ")
+    .. ")",
   failed = "the client refused the change",
 }
 
@@ -2325,7 +2343,7 @@ function GamePlates.Refused(key, why)
   if why == "invalid" then
     return string.format("use /gchev %s on or /gchev %s off", def.cmd, def.cmd)
   elseif why == "missing" then
-    return string.format("this client has no %s setting (%s)", def.what, def.cvar)
+    return string.format("this client has no %s setting (%s)", def.what, table.concat(def.cvars, " or "))
   end
   return NPC_PLATES_REFUSED[why] or tostring(why)
 end
@@ -3310,9 +3328,11 @@ function handlers.CVAR_UPDATE(name)
     return
   end
   for _, key in ipairs(GamePlates.ORDER) do
-    if name:lower() == GamePlates[key].cvar:lower() then
-      RefreshPanel()
-      return
+    for _, cvar in ipairs(GamePlates[key].cvars) do
+      if name:lower() == cvar:lower() then
+        RefreshPanel()
+        return
+      end
     end
   end
 end
