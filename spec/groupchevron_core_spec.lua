@@ -2039,6 +2039,49 @@ describe("Core service NPCs", function()
     assert.is_true(c[5])
   end)
 
+  it("names the cursor from the texture and atlas, and tells the generic ones", function()
+    local tex = {
+      GetTexture = function() return "Cursor", "Crosshair_UnableTaxi_64" end,
+      GetAtlas = function() return nil end,
+    }
+    assert.are.equal("cursor crosshair_unabletaxi_64", Core.CursorName({}, tex))
+    local atlas = { GetAtlas = function() return "Crosshair_Interact_64" end }
+    assert.are.equal("crosshair_interact_64", Core.CursorName({}, atlas))
+    assert.are.equal("", Core.CursorName({}, {}))
+    assert.are.equal("", Core.CursorName({}, { GetTexture = function() error("x") end }))
+    assert.are.equal("", Core.CursorName({ issecretvalue = function(v) return v == "s" end },
+      { GetTexture = function() return "s" end }))
+    assert.is_true(Core.GenericCursor("cursor crosshair_interact_64"))
+    assert.is_true(Core.GenericCursor("Crosshair_UnableSpeak_64"))
+    assert.is_true(Core.GenericCursor("point"))
+    assert.is_false(Core.GenericCursor("cursor crosshair_unabletaxi_64"))
+    assert.is_false(Core.GenericCursor(""))
+    assert.is_false(Core.GenericCursor(nil))
+  end)
+
+  it("never shows a generic cursor, from either call", function()
+    -- A guard: the interact cursor, only from the low-priority call (seen in game).
+    local guard = npcAPI(nil, nil, {})
+    guard.SetUnitCursorTexture = function(tex, _, _, low)
+      if low ~= true then
+        return false
+      end
+      tex.GetTexture = function() return "Cursor", "Crosshair_Interact_64" end
+      return true
+    end
+    assert.is_false(Core.CursorIcon(guard, {}, "nameplate5"))
+    -- A generic cursor first, then a service one with the low-priority cursors: the service one.
+    local both = npcAPI(nil, nil, {})
+    both.SetUnitCursorTexture = function(tex, _, _, low)
+      local name = low and "Crosshair_UnableTaxi_64" or "Crosshair_Speak_64"
+      tex.GetTexture = function() return name end
+      return true
+    end
+    local tex = {}
+    assert.is_true(Core.CursorIcon(both, tex, "nameplate5"))
+    assert.are.equal("crosshair_unabletaxi_64", Core.CursorName({}, tex))
+  end)
+
   it("asks again with the low-priority cursors when the first answer is no", function()
     -- Seen in game: a flight master out of range answers only with includeLowPriority.
     local api = npcAPI(nil, nil, {})

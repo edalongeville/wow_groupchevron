@@ -945,24 +945,77 @@ end
 -- preferGamepadIcon true). The addon does not know the role behind the icon, only that there is
 -- one: the client picks the picture (an NPC with two services shows one, the game's choice).
 
--- CursorIcon puts on tex the icon of the game's cursor for unit and returns true; false when unit
--- has none or it cannot be asked (missing function, error, secret value, any answer but true). It
--- asks api.SetUnitCursorTexture(tex, unit, nil, nil, true) first, as Blizzard's nameplates do
--- (default style, the gamepad icon), then again with includeLowPriority true: seen in game
--- (0.25.0 test), a flight master out of interaction range answers false the first way and true
--- the second, with the "unable" taxi cursor (Crosshair_UnableTaxi_64). Blizzard never needs it:
--- its soft target is always in range.
-local function askCursor(api, tex, unit, lowPriority)
-  local ok, has = pcall(api.SetUnitCursorTexture, tex, unit, nil, lowPriority, true)
-  return ok and not isSecret(api, has) and has == true
+-- Generic cursors: the game shows them over NPCs that offer no service (seen in game while
+-- testing 0.25.0: a guard got the gauntlet, the interact cursor, from the low-priority call).
+-- A cursor whose texture or atlas name contains one of these words (any case) gives no icon. The
+-- exact names were not seen yet: /gchev debug prints them.
+Core.GENERIC_CURSORS = { "interact", "speak", "point" }
+
+-- CursorName returns the names tex was painted with, lowercased: every readable string that
+-- tex:GetTexture() and tex:GetAtlas() return, joined by spaces ("" when none). Seen in game:
+-- GetTexture printed "Cursor Crosshair_UnableTaxi_64" for a flight master.
+function Core.CursorName(api, tex)
+  local parts = {}
+  for _, method in ipairs({ "GetTexture", "GetAtlas" }) do
+    local okField, fn = pcall(function() return tex[method] end)
+    if okField and type(fn) == "function" then
+      local res = { pcall(fn, tex) }
+      if res[1] then
+        for i = 2, #res do
+          local v = res[i]
+          if type(v) == "string" and not isSecret(api, v) then
+            parts[#parts + 1] = v:lower()
+          end
+        end
+      end
+    end
+  end
+  return table.concat(parts, " ")
 end
 
+-- GenericCursor is true when the cursor name (see CursorName) contains a GENERIC_CURSORS word.
+function Core.GenericCursor(name)
+  if type(name) ~= "string" then
+    return false
+  end
+  name = name:lower()
+  for _, word in ipairs(Core.GENERIC_CURSORS) do
+    if name:find(word, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+-- AskCursor calls api.SetUnitCursorTexture(tex, unit, nil, lowPriority, true) under pcall and
+-- returns whether the answer was an exact, non-secret true, and the cursor name it painted.
+function Core.AskCursor(api, tex, unit, lowPriority)
+  local ok, has = pcall(api.SetUnitCursorTexture, tex, unit, nil, lowPriority, true)
+  if not ok or isSecret(api, has) or has ~= true then
+    return false, ""
+  end
+  return true, Core.CursorName(api, tex)
+end
+
+-- CursorIcon puts on tex the icon of the game's cursor for unit and returns true; false when unit
+-- has none, only a generic one (GenericCursor), or it cannot be asked (missing function, error,
+-- secret value, any answer but true). It asks api.SetUnitCursorTexture(tex, unit, nil, nil, true)
+-- first, as Blizzard's nameplates do (default style, the gamepad icon), then again with
+-- includeLowPriority true: seen in game (0.25.0 test), a flight master out of interaction range
+-- answers false the first way and true the second, with the "unable" taxi cursor
+-- (Crosshair_UnableTaxi_64). Blizzard never needs it: its soft target is always in range.
 function Core.CursorIcon(api, tex, unit)
   if type(api) ~= "table" or type(api.SetUnitCursorTexture) ~= "function" or tex == nil or type(unit) ~= "string"
     or unit == "" or isSecret(api, unit) then
     return false
   end
-  return askCursor(api, tex, unit, nil) or askCursor(api, tex, unit, true)
+  for _, lowPriority in ipairs({ false, true }) do
+    local has, name = Core.AskCursor(api, tex, unit, lowPriority or nil)
+    if has and not Core.GenericCursor(name) then
+      return true
+    end
+  end
+  return false
 end
 
 -- TooltipSubtitle returns the second line of unit's tooltip (api.GetTooltipUnit(unit), i.e.

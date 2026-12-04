@@ -3890,6 +3890,28 @@ describe("GroupChevron", function()
       assert.is_false(printedContains(env, "error in"))
     end)
 
+    it("shows no icon over a guard the game only gives the interact cursor", function()
+      local opts = npcClient({ subtitle = "Garde d'Austrivage" }, { npccompact = false })
+      opts.overrides.SetUnitCursorTexture = function(tex, unit, _, lowPriority)
+        if unit ~= "nameplate5" and unit ~= "target" or lowPriority ~= true then
+          return false
+        end
+        tex:SetTexture("Crosshair_Interact_64")
+        return true
+      end
+      local env = load(opts)
+      local plate = newTreePlate("nameplate5")
+      showNPC(env, plate)
+      local frame = icon(env, plate)
+      assert.is_true(frame == nil or frame.shown == false)
+      env.world.target = "nameplate5"
+      env.world.plates.target = plate
+      env.slash("debug")
+      assert.is_true(printedContains(env, "cursor icon: no; first ask: false; "
+        .. "low-priority ask: true, cursor crosshair_interact_64 (generic)"))
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
     it("drops the roles saved by older builds, and says /gchev icon is gone", function()
       local env = load(npcClient({ subtitle = "Gryphon Master" },
         { npcroles = { [352] = "vendor" }, roleicons = { flight = "FlightMaster" } }))
@@ -4288,7 +4310,8 @@ describe("GroupChevron", function()
       env.world.plates.target = plate
       env.slash("debug")
       assert.is_true(printedContains(env, "target service NPC: yes (the game has a cursor icon for it); "
-        .. "cursor icon: yes, texture Interface\\Cursor\\Taxi, file ID unreadable, atlas none"))
+        .. "cursor icon: yes; first ask: true, cursor interface\\cursor\\taxi; "
+        .. "low-priority ask: true, cursor interface\\cursor\\taxi"))
       assert.is_false(printedContains(env, "error in"))
     end)
   end)

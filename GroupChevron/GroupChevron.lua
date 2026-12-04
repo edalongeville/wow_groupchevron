@@ -3332,18 +3332,24 @@ local function ServiceText(unit, what)
     SERVICE_SOURCE_NAMES[info.serviceSource] or "not asked")
 end
 
--- CursorIconText describes the cursor icon the client gives unit, as put on a hidden texture: the
--- texture's file, file ID and atlas (to tell which picture each kind of NPC gets), e.g.
--- "cursor icon: yes, texture 136243, file ID 136243, atlas none".
+-- CursorIconText describes what the client answers for unit, both ways CursorIcon asks (on the
+-- hidden probe texture), and whether an icon is shown, e.g. "cursor icon: yes; first ask: true,
+-- cursor crosshair_taxi_64; low-priority ask: true, cursor crosshair_taxi_64". "(generic)" marks a
+-- cursor that gives no icon (Core.GenericCursor).
 local function CursorIconText(unit)
   local tex = unitAPI.GetCursorProbe()
-  if tex == nil or not Core.CursorIcon(unitAPI, tex, unit) then
-    return "cursor icon: no"
+  if tex == nil or type(unitAPI.SetUnitCursorTexture) ~= "function" then
+    return "cursor icon: no (no SetUnitCursorTexture or probe)"
   end
-  return string.format("cursor icon: yes, texture %s, file ID %s, atlas %s",
-    tostring(Readable(Method(tex, "GetTexture")) or "unreadable"),
-    tostring(Readable(Method(tex, "GetTextureFileID")) or "unreadable"),
-    tostring(Readable(Method(tex, "GetAtlas")) or "none"))
+  local parts = {}
+  for _, ask in ipairs({ { "first ask", nil }, { "low-priority ask", true } }) do
+    local has, name = Core.AskCursor(unitAPI, tex, unit, ask[2])
+    parts[#parts + 1] = string.format("%s: %s%s", ask[1], tostring(has),
+      has and (", cursor " .. (name ~= "" and name or "unreadable")
+        .. (Core.GenericCursor(name) and " (generic)" or "")) or "")
+  end
+  return string.format("cursor icon: %s; %s", Core.CursorIcon(unitAPI, tex, unit) and "yes" or "no",
+    table.concat(parts, "; "))
 end
 
 -- ClassText gives unit's class token and class colour, and the colour its name gets, e.g.
