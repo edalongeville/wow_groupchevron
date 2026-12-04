@@ -98,7 +98,7 @@ end
 -- which go up to 5.
 Core.MIN_FACTOR = 1
 -- The outline thicknesses (memberoutlinesize, friendoutlinesize, guildoutlinesize, hostileoutlinesize,
--- partyquestoutlinesize) start at 0: no outline. npciconalpha is the role icon's opacity: 0.1 (faint,
+-- partyquestoutlinesize) start at 0: no outline. npciconalpha is the service NPC icon's opacity: 0.1 (faint,
 -- never invisible) to 1 (opaque); default 0.8.
 Core.MIN_FACTORS = { memberoutlinesize = 0, friendoutlinesize = 0, guildoutlinesize = 0, hostileoutlinesize = 0,
   partyquestoutlinesize = 0, npciconalpha = 0.1 }
@@ -725,14 +725,16 @@ function Core.InitDB(db)
   if type(db.classcolor) ~= "boolean" then
     db.classcolor = Core.DEFAULT_CLASSCOLOR
   end
-  db.npcroles = Core.CleanRoles(db.npcroles)
-  db.roleicons = Core.CleanRoleIcons(db.roleicons)
+  -- Saved by builds before 0.25.0 (roles learned from NPC windows, /gchev icon choices): the
+  -- client now gives the icon, so they are dropped.
+  db.npcroles = nil
+  db.roleicons = nil
   return db
 end
 
 -- PAGE_KEYS are the saved settings of each options page, which its Reset button puts back to
 -- their defaults (ResetPage). Every setting InitDB fills in is on exactly one page, except the
--- data the addon keeps (npcroles, roleicons, npcplatesnoticed), which no button resets.
+-- data the addon keeps (npcplatesnoticed), which no button resets.
 Core.PAGE_KEYS = {
   main = { "enabled", "font" },
   players = { "compact", "color", "friendcolor", "friendchevron", "bnetfriends", "guildcolor", "guildchevron",
@@ -933,256 +935,158 @@ function Core.QuestLookup(api, unit)
 end
 
 -- ---------------------------------------------------------------------------------------
--- Service NPCs: friendly NPCs with a role (flight master, innkeeper, vendor, repairer...) get
--- a role icon above their name.
+-- Service NPCs: friendly NPCs the game shows a service cursor for (flight master, innkeeper,
+-- vendor, repairer, trainer, quest giver...) get that icon above their name.
 --
--- ROLES lists the roles in priority order (an NPC with two roles shows the first one: an
--- innkeeper who also sells food shows the innkeeper icon, a vendor who repairs the repair one),
--- with the default icon of each: an atlas of the client's map / minimap point-of-interest icons
--- (32 x 32, all in atlas 647, FileDataID 1121272), names checked in UiTextureAtlasMember for the
--- Forever build 1.60.1.70959 (wago.tools). Class and profession trainers are two roles (two
--- icons); vendors get the bag of the level-up screen ("levelup-icon-bag", the player's choice).
--- The player can pick another icon per role (/gchev icon); a missing atlas shows no icon. The
--- first builds used the minimap tracking textures (too low-res once enlarged), then 64 x 64
--- Interface\Icons spell and item icons (the wrong pictures).
-Core.ROLES = {
-  { key = "flight", icon = "flightmaster" },
-  { key = "innkeeper", icon = "innkeeper" },
-  { key = "banker", icon = "banker" },
-  { key = "auctioneer", icon = "auctioneer" },
-  { key = "stable", icon = "stablemaster" },
-  { key = "profession", icon = "profession" },
-  { key = "trainer", icon = "class" },
-  { key = "repair", icon = "repair" },
-  { key = "vendor", icon = "levelup-icon-bag" },
-}
+-- The client tells it itself: SetUnitCursorTexture(texture, unit, style, includeLowPriority,
+-- preferGamepadIcon) puts on texture the icon of the cursor the game shows over unit and returns
+-- true, or false when it shows none (UnitDocumentation.lua of the Forever client 1.60.1, build
+-- 71139; Blizzard_NamePlates.lua draws the gamepad soft target's icon with it, with
+-- preferGamepadIcon true). The addon does not know the role behind the icon, only that there is
+-- one: the client picks the picture (an NPC with two services shows one, the game's choice).
 
--- ICON_CROP is the part of an Interface\Icons texture kept (SetTexCoord left, right, top,
--- bottom): its bevelled border is cut off. Any other texture is shown whole (FULL_CROP).
-Core.ICON_CROP = { 0.07, 0.93, 0.07, 0.93 }
-Core.FULL_CROP = { 0, 1, 0, 1 }
+-- Skipped cursors give no icon. Generic ones: the game shows them over NPCs that offer no service
+-- (seen in game while testing 0.25.0: a guard got the gauntlet, the interact cursor, from the
+-- low-priority call). Quest ones ("?" and "!", seen in game too): the quest giver already has the
+-- game's own quest mark, so the icon would double it. A cursor whose texture or atlas name
+-- contains one of these words (any case) gives no icon. The exact names were not seen yet:
+-- /gchev debug prints them.
+Core.GENERIC_CURSORS = { "interact", "speak", "point", "quest" }
 
--- An icon is either a texture path (it has a "\" or a "/", e.g. Interface\Icons\INV_Misc_Coin_01)
--- or the name of one of the client's atlases (e.g. FlightMaster). The player can choose the
--- icon of each role (/gchev icon <role> <name>, saved in db.roleicons).
-
--- IsTexturePath is true when name is a texture path rather than an atlas name.
-function Core.IsTexturePath(name)
-  return type(name) == "string" and name:find("[\\/]") ~= nil
-end
-
--- ValidIconName is true for a texture path or atlas name: 1 to 200 letters, digits, "_", "-",
--- ".", "\" or "/".
-function Core.ValidIconName(name)
-  return type(name) == "string" and #name >= 1 and #name <= 200 and name:match("^[%w_%-%.\\/]+$") ~= nil
-end
-
--- IconCrop returns the SetTexCoord values of an icon: ICON_CROP for an Interface\Icons texture,
--- else FULL_CROP.
-function Core.IconCrop(name)
-  if Core.IsTexturePath(name) and name:lower():gsub("/", "\\"):find("^interface\\icons\\") then
-    return Core.ICON_CROP
-  end
-  return Core.FULL_CROP
-end
-
-local rolePriority = {}
-for i, r in ipairs(Core.ROLES) do
-  rolePriority[r.key] = i
-end
-
--- ValidRole is true for the key of one of ROLES.
-function Core.ValidRole(role)
-  return type(role) == "string" and rolePriority[role] ~= nil
-end
-
--- RoleIcon returns the texture of role's icon, or nil for an unknown role.
-function Core.RoleIcon(role)
-  local i = type(role) == "string" and rolePriority[role]
-  return i and Core.ROLES[i].icon or nil
-end
-
--- BetterRole returns whichever of a and b comes first in ROLES (an invalid one never wins; nil
--- when neither is valid).
-function Core.BetterRole(a, b)
-  if not Core.ValidRole(a) then
-    return Core.ValidRole(b) and b or nil
-  end
-  if not Core.ValidRole(b) then
-    return a
-  end
-  return rolePriority[a] <= rolePriority[b] and a or b
-end
-
--- SUBTITLES are, by client locale, the words of an NPC's subtitle (the "<Gryphon Master>" line,
--- lower case, plain substrings) that give its role, in ROLES order. A word may be a list of
--- substrings that must all be in the subtitle. Only enUS (enGB shares it) and
--- frFR have words: on other clients only the roles learned from windows you open count. Of the
--- French words, only "Maître des gryphons" is checked in game.
-Core.SUBTITLES = {
-  enUS = {
-    { "flight", { "gryphon master", "wind rider master", "hippogryph master", "bat handler", "flight master" } },
-    { "innkeeper", { "innkeeper" } },
-    { "banker", { "banker" } },
-    { "auctioneer", { "auctioneer" } },
-    { "stable", { "stable master" } },
-    -- "<Profession> Trainer" before any other trainer ("Tailoring Supplies" is a vendor).
-    { "profession", { "alchemy trainer", "blacksmithing trainer", "enchanting trainer", "engineering trainer",
-      "herbalism trainer", "leatherworking trainer", "mining trainer", "skinning trainer", "tailoring trainer",
-      "first aid trainer", "fishing trainer", "cooking trainer" } },
-    { "trainer", { "trainer" } },
-    { "repair", { "armorer", "weaponsmith", "repair" } },
-    { "vendor", { "vendor", "merchant", "supplies", "goods", "food & drink", "reagents", "provisioner",
-      "bowyer", "gunsmith" } },
-  },
-  frFR = {
-    -- The Forever client spells it "Maître des gryphons" (seen in game); the other spellings stay
-    -- in case some NPCs use them.
-    { "flight", { "gryphon", "griffon", "coursier du vent", "coursiers du vent", "hippogryphe", "hippogriffe",
-      "chauves-souris", "maître de vol", "maîtresse de vol" } },
-    { "innkeeper", { "aubergiste" } },
-    { "banker", { "banquier", "banquière" } },
-    { "auctioneer", { "commissaire-priseu" } },
-    { "stable", { "écuries" } },
-    -- Profession trainers read "<Profession> - <rank>" ("Enchanteur - compagnon", seen in game): a
-    -- profession name and " - " together, so "Fournitures d'enchanteur" stays a vendor.
-    { "profession", (function()
-      local out = {}
-      for _, name in ipairs({ "alchimiste", "forgeron", "forgeronne", "enchanteur", "enchanteresse", "ingénieur",
-        "ingénieure", "herboriste", "travailleur du cuir", "travailleuse du cuir", "mineur", "mineuse", "dépeceur",
-        "dépeceuse", "tailleur", "tailleuse", "couturier", "couturière", "secouriste", "pêcheur", "pêcheuse",
-        "cuisinier", "cuisinière" }) do
-        out[#out + 1] = { name, " - " }
-      end
-      return out
-    end)() },
-    { "trainer", { "entraîneu", "instructeur", "instructrice" } },
-    { "repair", { "armurier", "armurière", "réparation" } },
-    { "vendor", { "marchand", "vendeu", "fournitures", "provisions", "nourriture", "réactifs" } },
-  },
-}
-Core.SUBTITLES.enGB = Core.SUBTITLES.enUS
-
--- SubtitleRole returns the role an NPC's subtitle gives in locale (see SUBTITLES), or nil (no
--- subtitle, no words for the locale, or no word found).
-function Core.SubtitleRole(subtitle, locale)
-  local words = type(locale) == "string" and Core.SUBTITLES[locale] or nil
-  if type(subtitle) ~= "string" or subtitle == "" or not words then
-    return nil
-  end
-  local text = subtitle:lower()
-  local function has(word)
-    if type(word) == "table" then
-      for _, part in ipairs(word) do
-        if not text:find(part, 1, true) then
-          return false
+-- CursorName returns the names tex was painted with, lowercased: every readable string that
+-- tex:GetTexture() and tex:GetAtlas() return, joined by spaces ("" when none). Seen in game:
+-- GetTexture printed "Cursor Crosshair_UnableTaxi_64" for a flight master.
+function Core.CursorName(api, tex)
+  local parts = {}
+  for _, method in ipairs({ "GetTexture", "GetAtlas" }) do
+    local okField, fn = pcall(function() return tex[method] end)
+    if okField and type(fn) == "function" then
+      local res = { pcall(fn, tex) }
+      if res[1] then
+        for i = 2, #res do
+          local v = res[i]
+          if type(v) == "string" and not isSecret(api, v) then
+            parts[#parts + 1] = v:lower()
+          end
         end
       end
+    end
+  end
+  return table.concat(parts, " ")
+end
+
+-- GenericCursor is true when the cursor name (see CursorName) contains a GENERIC_CURSORS word.
+function Core.GenericCursor(name)
+  if type(name) ~= "string" then
+    return false
+  end
+  name = name:lower()
+  for _, word in ipairs(Core.GENERIC_CURSORS) do
+    if name:find(word, 1, true) then
       return true
     end
-    return text:find(word, 1, true) ~= nil
   end
-  for _, entry in ipairs(words) do
-    for _, word in ipairs(entry[2]) do
-      if has(word) then
-        return entry[1]
+  return false
+end
+
+-- AskCursor calls api.SetUnitCursorTexture(tex, unit, nil, lowPriority, true) under pcall and
+-- returns whether the answer was an exact, non-secret true, and the cursor name it painted.
+function Core.AskCursor(api, tex, unit, lowPriority)
+  local ok, has = pcall(api.SetUnitCursorTexture, tex, unit, nil, lowPriority, true)
+  if not ok or isSecret(api, has) or has ~= true then
+    return false, ""
+  end
+  return true, Core.CursorName(api, tex)
+end
+
+-- ColorCursor turns the grey "unable" cursor tex was painted with into its coloured version. Seen
+-- in game (0.25.0 test): out of interaction range the game gives the unable cursor
+-- ("Crosshair_UnableTaxi_64", grey), in range the coloured one, and a plate keeps the one it got
+-- when drawn. For every name GetAtlas or GetTexture returns that contains "unable" (any case),
+-- the same name without that word is tried: as an atlas when api.GetAtlasInfo knows it, else as a
+-- texture path when the name is one. It also calls tex:SetDesaturated(false), in case the game
+-- greys the picture that way. It returns the name put on tex, or nil when nothing was swapped.
+-- Not verified in game yet: which of these the client needs.
+local UNABLE = "[Uu][Nn][Aa][Bb][Ll][Ee]"
+
+function Core.ColorCursor(api, tex)
+  if type(tex) ~= "table" then
+    return nil
+  end
+  local function method(name)
+    local ok, fn = pcall(function() return tex[name] end)
+    return ok and type(fn) == "function" and fn or nil
+  end
+  local desaturate = method("SetDesaturated")
+  if desaturate then
+    pcall(desaturate, tex, false)
+  end
+  local names = {}
+  for _, getter in ipairs({ "GetAtlas", "GetTexture" }) do
+    local fn = method(getter)
+    if fn then
+      local res = { pcall(fn, tex) }
+      if res[1] then
+        for i = 2, #res do
+          local v = res[i]
+          if type(v) == "string" and not isSecret(api, v) and v:find(UNABLE) then
+            names[#names + 1] = v
+          end
+        end
+      end
+    end
+  end
+  local getInfo = type(api) == "table" and type(api.GetAtlasInfo) == "function" and api.GetAtlasInfo or nil
+  local setAtlas, setTexture = method("SetAtlas"), method("SetTexture")
+  for _, unable in ipairs(names) do
+    local colored = unable:gsub(UNABLE, "")
+    -- "Cursor Crosshair_UnableTaxi_64" was printed: try the whole string and its last word.
+    local candidates = { colored }
+    local last = colored:match("(%S+)$")
+    if last and last ~= colored then
+      candidates[#candidates + 1] = last
+    end
+    for _, name in ipairs(candidates) do
+      if setAtlas and getInfo then
+        local ok, info = pcall(getInfo, name)
+        if ok and type(info) == "table" and not isSecret(api, info) then
+          local done, loaded = pcall(setAtlas, tex, name)
+          if done and loaded ~= false then
+            return name
+          end
+        end
+      end
+      if setTexture and name:find("[/\\]") then
+        local done, loaded = pcall(setTexture, tex, name)
+        if done and loaded ~= false then
+          return name
+        end
       end
     end
   end
   return nil
 end
 
--- NpcID returns the creature ID of an NPC's GUID ("Creature-0-<server>-<instance>-<zone>-<id>-<spawn>",
--- also "Vehicle-"), or nil for any other GUID (players, pets, objects) or anything unreadable.
-function Core.NpcID(guid)
-  if type(guid) ~= "string" then
-    return nil
-  end
-  local kind, id = guid:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$")
-  if kind ~= "Creature" and kind ~= "Vehicle" then
-    return nil
-  end
-  id = tonumber(id)
-  if not id or id <= 0 then
-    return nil
-  end
-  return id
-end
-
--- CleanRoleIcons returns the player's icon choices (role key -> icon name) with every invalid
--- entry dropped: a new table when icons is not a table.
-function Core.CleanRoleIcons(icons)
-  if type(icons) ~= "table" then
-    return {}
-  end
-  local bad = {}
-  for role, name in pairs(icons) do
-    if not Core.ValidRole(role) or not Core.ValidIconName(name) then
-      bad[#bad + 1] = role
-    end
-  end
-  for _, role in ipairs(bad) do
-    icons[role] = nil
-  end
-  return icons
-end
-
--- CleanRoles returns the learned roles table (creature ID -> role key) with every invalid entry
--- dropped: a new table when roles is not a table.
-function Core.CleanRoles(roles)
-  if type(roles) ~= "table" then
-    return {}
-  end
-  local bad = {}
-  for id, role in pairs(roles) do
-    if type(id) ~= "number" or id <= 0 or id ~= math.floor(id) or not Core.ValidRole(role) then
-      bad[#bad + 1] = id
-    end
-  end
-  for _, id in ipairs(bad) do
-    roles[id] = nil
-  end
-  return roles
-end
-
--- SHIPPED_ROLES are the roles shipped with the addon (NpcRoles.lua, loaded before this file:
--- ns.NpcRoles, creature ID -> role key), cleaned; empty outside the game or without the file.
-Core.SHIPPED_ROLES = Core.CleanRoles(type(ns) == "table" and ns.NpcRoles or nil)
-
--- INTERACTIONS maps the windows an NPC opens (the interaction kinds the glue listens for) to the
--- role they show; "merchant" is "repair" when the merchant can repair, "trainer" is "profession"
--- when the trainer teaches a profession (InteractionRole).
-Core.INTERACTIONS = {
-  merchant = "vendor", taxi = "flight", banker = "banker", auctioneer = "auctioneer", trainer = "trainer",
-  stable = "stable", binder = "innkeeper",
-}
-
--- InteractionRole returns the role an interaction of kind (see INTERACTIONS) shows, or nil. more
--- is true when the merchant can repair (kind "merchant": CanMerchantRepair) or the trainer
--- teaches a profession (kind "trainer": IsTradeskillTrainer).
-function Core.InteractionRole(kind, more)
-  local role = type(kind) == "string" and Core.INTERACTIONS[kind] or nil
-  if role == "vendor" and more == true then
-    return "repair"
-  elseif role == "trainer" and more == true then
-    return "profession"
-  end
-  return role
-end
-
--- LearnRole records in roles (creature ID -> role key) that the NPC id has role, keeping the
--- better of the old and the new role (BetterRole). It returns true when the table changed.
-function Core.LearnRole(roles, id, role)
-  if type(roles) ~= "table" or type(id) ~= "number" or id <= 0 or id ~= math.floor(id)
-    or not Core.ValidRole(role) then
+-- CursorIcon puts on tex the icon of the game's cursor for unit and returns true; false when unit
+-- has none, only a generic one (GenericCursor), or it cannot be asked (missing function, error,
+-- secret value, any answer but true). It asks api.SetUnitCursorTexture(tex, unit, nil, nil, true)
+-- first, as Blizzard's nameplates do (default style, the gamepad icon), then again with
+-- includeLowPriority true: seen in game (0.25.0 test), a flight master out of interaction range
+-- answers false the first way and true the second, with the "unable" taxi cursor
+-- (Crosshair_UnableTaxi_64). Blizzard never needs it: its soft target is always in range.
+function Core.CursorIcon(api, tex, unit)
+  if type(api) ~= "table" or type(api.SetUnitCursorTexture) ~= "function" or tex == nil or type(unit) ~= "string"
+    or unit == "" or isSecret(api, unit) then
     return false
   end
-  local best = Core.BetterRole(roles[id], role)
-  if best == roles[id] then
-    return false
+  for _, lowPriority in ipairs({ false, true }) do
+    local has, name = Core.AskCursor(api, tex, unit, lowPriority or nil)
+    if has and not Core.GenericCursor(name) then
+      Core.ColorCursor(api, tex)
+      return true
+    end
   end
-  roles[id] = best
-  return true
+  return false
 end
 
 -- TooltipSubtitle returns the second line of unit's tooltip (api.GetTooltipUnit(unit), i.e.
@@ -1253,41 +1157,24 @@ function Core.SubtitleLine(text, level)
   return text
 end
 
--- ServiceLookup tells which role the NPC unit has: the better (BetterRole) of the role learned
--- for its creature ID (learned: creature ID -> role, see LearnRole), the role shipped with the
--- addon for it (SHIPPED_ROLES) and the role its subtitle gives in the client's locale
--- (api.GetLocale). It returns the role (nil for none) and its source (on a tie, in this order):
---   "learned"  : the learned role won;
---   "shipped"  : the shipped role won;
---   "subtitle" : the subtitle's role won;
---   "none"     : no role (also when an API raises an error or returns a secret value).
--- guid is the unit's GUID when the caller already read it (else it is asked here).
-function Core.ServiceLookup(api, unit, learned, guid)
-  if type(api) ~= "table" or type(unit) ~= "string" or unit == "" or isSecret(api, unit) then
-    return nil, "none"
+-- ServiceLookup tells whether the game shows a service cursor for the NPC unit (CursorIcon, on
+-- the hidden probe texture api.GetCursorProbe() returns, so that the answer is known before the
+-- plate is drawn). It returns true or false and the source:
+--   "cursor"  : the client has a cursor icon for unit;
+--   "none"    : it has none (also on an error or a secret value);
+--   "missing" : no SetUnitCursorTexture or no probe texture on this client.
+function Core.ServiceLookup(api, unit)
+  if type(api) ~= "table" or type(api.SetUnitCursorTexture) ~= "function" then
+    return false, "missing"
   end
-  if guid == nil then
-    guid = call(api, "UnitGUID", unit)
+  local probe = call(api, "GetCursorProbe")
+  if probe == nil then
+    return false, "missing"
   end
-  local id = not isSecret(api, guid) and Core.NpcID(guid) or nil
-  local fromLearned = id and type(learned) == "table" and learned[id] or nil
-  if not Core.ValidRole(fromLearned) then
-    fromLearned = nil
+  if Core.CursorIcon(api, probe, unit) then
+    return true, "cursor"
   end
-  local fromShipped = id and Core.SHIPPED_ROLES[id] or nil
-  if not Core.ValidRole(fromShipped) then
-    fromShipped = nil
-  end
-  local fromSubtitle = Core.SubtitleRole(Core.TooltipSubtitle(api, unit), call(api, "GetLocale"))
-  local role = Core.BetterRole(Core.BetterRole(fromLearned, fromShipped), fromSubtitle)
-  if role == nil then
-    return nil, "none"
-  elseif role == fromLearned then
-    return role, "learned"
-  elseif role == fromShipped then
-    return role, "shipped"
-  end
-  return role, "subtitle"
+  return false, "none"
 end
 
 -- read returns t[key] under pcall, or nil when indexing fails or the value is secret.
@@ -1923,7 +1810,7 @@ function Core.UnitInfo(api, unit, settings)
   info.guild, info.guildSource = Core.GuildLookup(api, unit, guid)
   if type(settings) == "table" and settings.npcicons == true and info.player == false and info.friend == true
     and info.attackable == false then
-    info.service, info.serviceSource = Core.ServiceLookup(api, unit, settings.npcroles, guid)
+    info.service, info.serviceSource = Core.ServiceLookup(api, unit)
   end
   if type(settings) == "table" and settings.classcolor == true then
     local token, r, g, b = Core.ClassColor(api, unit)
@@ -1958,17 +1845,17 @@ function Core.FriendlyNPC(info)
 end
 
 -- ServiceNPC is true when the plate of the unit described by info (see UnitInfo) is a friendly
--- NPC (not a player, friendly, not attackable) with a known role (info.service, see
--- ServiceLookup), the addon is on and settings.npcicons is on. Only exact boolean answers count.
+-- NPC (not a player, friendly, not attackable) the game shows a service cursor for (info.service,
+-- see ServiceLookup), the addon is on and settings.npcicons is on. Only exact boolean answers count.
 function Core.ServiceNPC(info, settings)
   if type(info) ~= "table" or type(settings) ~= "table" or settings.enabled ~= true or settings.npcicons ~= true then
     return false
   end
-  return Core.FriendlyNPC(info) and Core.ValidRole(info.service)
+  return Core.FriendlyNPC(info) and info.service == true
 end
 
 -- NpcPlate is true when the addon has something to do on the plate of the friendly NPC described
--- by info (see FriendlyNPC): a role icon (ServiceNPC), compact plates (settings.npccompact) or a
+-- by info (see FriendlyNPC): a service icon (ServiceNPC), compact plates (settings.npccompact) or a
 -- name size other than 1 (settings.npcsize). Otherwise the plate stays Blizzard's.
 function Core.NpcPlate(info, settings)
   if type(settings) ~= "table" or settings.enabled ~= true or not Core.FriendlyNPC(info) then
@@ -2052,7 +1939,7 @@ end
 --               to the player's own quests (PartyQuestHostile): full plate, name in the party
 --               quest colour, single chevron; no relation (nil).
 --   "npc"     : a friendly NPC the addon has something to do on (NpcPlate): the name in
---               Blizzard's colour at npcsize, the role icon above it when it has a role
+--               Blizzard's colour at npcsize, the game's cursor icon above it when it has one
 --               (ServiceNPC), name only when settings.npccompact is on (the glue decides); no
 --               relation (nil). Such a unit is never a player.
 --   "default" : everything else (addon off, compact off, other enemies, NPCs, the target,
