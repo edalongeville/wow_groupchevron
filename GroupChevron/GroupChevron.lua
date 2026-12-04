@@ -2232,20 +2232,33 @@ local function ResetPage(page)
   return true
 end
 
--- Friendly NPC nameplates: a game setting (the CVar below, unverified on the Forever client). The
--- service NPC icons need it on, but the addon only changes it when asked (/gchev npcplates, the
--- options panel), never by itself; it is not saved in GroupChevronDB.
-local NPC_PLATES_CVAR = "nameplateShowFriendlyNPCs"
+-- Game nameplates: three game settings (CVars) the addon shows and changes only when asked
+-- (/gchev enemyplates, friendplates, npcplates; the options panel), never by itself; not saved in
+-- GroupChevronDB. enemies: V by default (the quest hostiles need it on); friends: Shift+V
+-- (friendly players, the group members' chevrons included); npcs: the friendly NPCs (the service
+-- icons need it on; unverified on the Forever client). One table, not top-level locals: the main
+-- chunk is close to Lua 5.1's limit of 200 locals.
+local GamePlates = {
+  enemies = { cvar = "nameplateShowEnemies", cmd = "enemyplates", what = "enemy nameplates" },
+  friends = { cvar = "nameplateShowFriends", cmd = "friendplates", what = "friendly player nameplates" },
+  npcs = { cvar = "nameplateShowFriendlyNPCs", cmd = "npcplates", what = "friendly NPC nameplates" },
+  -- In the order the panel and /gchev list them.
+  ORDER = { "enemies", "friends", "npcs" },
+}
 
--- NpcPlates returns true or false for the friendly NPC nameplates setting, or nil when the client
--- does not have it (or it cannot be read).
-local function NpcPlates()
+-- GamePlates.Get returns true or false for the setting key ("enemies", "friends", "npcs"), or nil
+-- when the client does not have it (or it cannot be read).
+function GamePlates.Get(key)
+  local def = GamePlates[key]
+  if type(def) ~= "table" then
+    return nil
+  end
   local value
   if type(C_CVar) == "table" then
-    value = Try(C_CVar.GetCVar, NPC_PLATES_CVAR)
+    value = Try(C_CVar.GetCVar, def.cvar)
   end
   if value == nil then
-    value = Try(GetCVar, NPC_PLATES_CVAR)
+    value = Try(GetCVar, def.cvar)
   end
   if value == "1" then
     return true
@@ -2255,40 +2268,67 @@ local function NpcPlates()
   return nil
 end
 
--- SetNpcPlates turns the friendly NPC nameplates on or off (true/false or "on"/"off"). It returns
--- true, or false and why: "invalid", "combat" (the game refuses it in combat), "missing" (no such
--- setting on this client) or "failed" (the client refused the change).
-local function SetNpcPlates(value)
+-- GamePlates.Set turns the setting key on or off (true/false or "on"/"off"). It returns true, or
+-- false and why: "invalid", "combat" (the game refuses it in combat), "missing" (no such setting
+-- on this client) or "failed" (the client refused the change).
+function GamePlates.Set(key, value)
+  local def = GamePlates[key]
   if type(value) == "string" then
     value = Core.ParseOnOff(value)
   end
-  if type(value) ~= "boolean" then
+  if type(def) ~= "table" or type(value) ~= "boolean" then
     return false, "invalid"
   end
   if Try(InCombatLockdown) == true then
     return false, "combat"
   end
-  if NpcPlates() == nil then
+  if GamePlates.Get(key) == nil then
     return false, "missing"
   end
   local set = Field(C_CVar, "SetCVar")
   if type(set) ~= "function" then
     set = SetCVar
   end
-  if type(set) ~= "function" or not pcall(set, NPC_PLATES_CVAR, value and "1" or "0") or NpcPlates() ~= value then
+  if type(set) ~= "function" or not pcall(set, def.cvar, value and "1" or "0") or GamePlates.Get(key) ~= value then
     return false, "failed"
   end
   Changed()
   return true
 end
 
+-- GamePlates.Text gives the setting key's state for /gchev: "on", "off" or "unknown".
+function GamePlates.Text(key)
+  local on = GamePlates.Get(key)
+  return on == nil and "unknown" or (on and "on" or "off")
+end
+
+-- NpcPlates and SetNpcPlates: the friendly NPC nameplates (GamePlates.npcs).
+local function NpcPlates()
+  return GamePlates.Get("npcs")
+end
+
+local function SetNpcPlates(value)
+  return GamePlates.Set("npcs", value)
+end
+
 -- NPC_PLATES_REFUSED are the messages of SetNpcPlates's refusals.
 local NPC_PLATES_REFUSED = {
   invalid = "use /gchev npcplates on or /gchev npcplates off",
   combat = "the game does not allow it in combat: try again out of combat",
-  missing = "this client has no friendly NPC nameplates setting (" .. NPC_PLATES_CVAR .. ")",
+  missing = "this client has no friendly NPC nameplates setting (" .. GamePlates.npcs.cvar .. ")",
   failed = "the client refused the change",
 }
+
+-- GamePlates.Refused gives the message of a Set refusal for the setting key.
+function GamePlates.Refused(key, why)
+  local def = GamePlates[key]
+  if why == "invalid" then
+    return string.format("use /gchev %s on or /gchev %s off", def.cmd, def.cmd)
+  elseif why == "missing" then
+    return string.format("this client has no %s setting (%s)", def.what, def.cvar)
+  end
+  return NPC_PLATES_REFUSED[why] or tostring(why)
+end
 
 -- SoftInteract is the game's interaction soft target (CVar SoftTargetInteract, 0 to 3; 0 = off):
 -- with a gamepad the NPC right in front of the player becomes its interaction target, and the game
@@ -2431,9 +2471,9 @@ local function BuildPanel()
   end
   local pages = {
     root = NewPage("GroupChevron", 120),
-    main = NewPage(L("page_main"), 140),
-    players = NewPage(L("page_players"), 1090),
-    quests = NewPage(L("page_quests"), 580),
+    main = NewPage(L("page_main"), 300),
+    players = NewPage(L("page_players"), 1170),
+    quests = NewPage(L("page_quests"), 650),
     npcs = NewPage(L("page_npcs"), 340),
   }
 
@@ -2674,7 +2714,7 @@ local function BuildPanel()
     return button
   end
   content = pages.main.content
-  ResetButton(-96, "main")
+  ResetButton(-262, "main")
 
   -- Friends (on your friends list, outside your group).
   content = pages.players.content
@@ -2892,9 +2932,10 @@ local function BuildPanel()
     local ok, why = SetNpcPlates(v)
     if not ok then
       Print("friendly NPC nameplates not changed: " .. (NPC_PLATES_REFUSED[why] or tostring(why)))
-      if RefreshPanel then
-        RefreshPanel()
-      end
+    end
+    -- Both ways: the Main page's copy follows.
+    if RefreshPanel then
+      RefreshPanel()
     end
   end)
   -- "(Beta)": the icon now comes from the game's cursor icon (0.25.0), not verified in game yet.
@@ -2924,6 +2965,10 @@ local function BuildPanel()
   -- order; the Friendly NPCs group is 270 high for it).
   sliders[#sliders + 1] = { "npciconalpha", Slider(L("icon_alpha"), NPC_Y - 234, "npciconalpha") }
 
+  -- The game nameplates checkboxes (GamePlates), filled below: { key, checkbox } each, a setting
+  -- having one on the Main page and one on its own page.
+  local gameBoxes = {}
+
   -- Reads the saved settings into the controls.
   RefreshPanel = function()
     refreshing = true
@@ -2948,6 +2993,9 @@ local function BuildPanel()
       serviceCompactBox:SetChecked(Flag("npccompact"))
       npcPlatesBox:SetChecked(NpcPlates() == true)
       softInteractBox:SetChecked(SoftInteract.Get() == true)
+      for _, gb in ipairs(gameBoxes) do
+        gb[2]:SetChecked(GamePlates.Get(gb[1]) == true)
+      end
       for _, sl in ipairs(sliders) do
         local v = Core.GAP_KINDS[sl[1]] and Gap(sl[1]) or Factor(sl[1])
         sl[2]:SetValue(v)
@@ -2962,11 +3010,41 @@ local function BuildPanel()
   -- The other pages' Reset buttons, below their sections (created last: the specs find buttons
   -- by creation order).
   content = pages.players.content
-  ResetButton(-1046, "players")
+  ResetButton(-1126, "players")
   content = pages.quests.content
-  ResetButton(-538, "quests")
+  ResetButton(-610, "quests")
   content = pages.npcs.content
   ResetButton(-334, "npcs")
+
+  -- The game nameplates (V, Shift+V, friendly NPCs): all three on the Main page, and each on its
+  -- own page (enemies on Quest mobs, friendly players on Friendly players; the friendly NPCs one
+  -- is npcPlatesBox above). Both copies change the same game setting and RefreshPanel keeps them in
+  -- step (CVAR_UPDATE too, for the keys). Created last: the specs find widgets by creation order.
+  local function GameBox(key, label, y, x)
+    local box = Checkbox(L(label), y, function(v)
+      local ok, why = GamePlates.Set(key, v)
+      if not ok then
+        Print(GamePlates[key].what .. " not changed: " .. GamePlates.Refused(key, why))
+      end
+      if RefreshPanel then
+        RefreshPanel()
+      end
+    end, x)
+    gameBoxes[#gameBoxes + 1] = { key, box }
+    return box
+  end
+  content = pages.main.content
+  Group(L("game_plates"), -96, 150)
+  GameBox("enemies", "enemy_plates", -128)
+  GameBox("friends", "friend_plates", -168)
+  GameBox("npcs", "npc_plates", -208)
+  content = pages.players.content
+  Group(L("game_plates"), -1040, 72)
+  GameBox("friends", "friend_plates", -1072)
+  content = pages.quests.content
+  Group(L("game_plates"), -530, 72)
+  GameBox("enemies", "enemy_plates", -562)
+  gameBoxes[#gameBoxes + 1] = { "npcs", npcPlatesBox }
 
   -- The GroupChevron category and its sub-categories. A client without sub-categories gets one
   -- category per page instead ("GroupChevron - <page>").
@@ -3224,6 +3302,21 @@ function handlers.NAME_PLATE_UNIT_REMOVED(unit)
   end
 end
 
+-- The game nameplates settings changed (V, Shift+V, another addon): the open options panel shows
+-- it at once.
+function handlers.CVAR_UPDATE(name)
+  name = Readable(name)
+  if type(name) ~= "string" or not RefreshPanel then
+    return
+  end
+  for _, key in ipairs(GamePlates.ORDER) do
+    if name:lower() == GamePlates[key].cvar:lower() then
+      RefreshPanel()
+      return
+    end
+  end
+end
+
 if type(CreateFrame) == "function" then
   local frame = CreateFrame("Frame")
   for event in pairs(handlers) do
@@ -3437,6 +3530,8 @@ local function SlashStatus()
     plates == nil and "unknown" or (plates and "on" or "off"),
     SoftInteract.Get() == nil and "unknown" or (SoftInteract.Get() and "on" or "off"), services,
     ServiceText("target", "target")))
+  Print(string.format("game nameplates: enemies %s (V), friendly players %s (Shift+V), friendly NPCs %s",
+    GamePlates.Text("enemies"), GamePlates.Text("friends"), GamePlates.Text("npcs")))
   Print(string.format("name font: %s", tostring(db.font)))
   local c = 0
   for _ in pairs(hidden) do
@@ -3456,7 +3551,8 @@ local function SlashStatus()
     .. " | memberoutlinesize|friendoutlinesize|guildoutlinesize|hostileoutlinesize|partyquestoutlinesize 0-5"
     .. " | othersize 1-3 | otherbarsize 1-3 | othernamegap -40-40 | level on|off | compact on|off | classcolor on|off"
     .. " | font default|outline|chat|large|game13"
-    .. " | npcplates on|off | softinteract on|off | npcicons on|off | npccompact on|off | npcsize 1-3"
+    .. " | enemyplates on|off | friendplates on|off | npcplates on|off | softinteract on|off"
+    .. " | npcicons on|off | npccompact on|off | npcsize 1-3"
     .. " | npcnamegap -40-40 | npciconsize 1-15 | npciconalpha 0.1-1"
     .. " | reset | options | debug [all]")
 end
@@ -3877,19 +3973,19 @@ local function Slash(msg)
   elseif cmd == "icon" or cmd == "icons" then
     -- Removed in 0.25.0: the icon is the game's own cursor icon for the NPC.
     Print("/gchev icon is gone: the friendly NPCs' icon is now the game's own cursor icon; nothing changed")
-  elseif cmd == "npcplates" then
+  elseif cmd == "npcplates" or cmd == "enemyplates" or cmd == "friendplates" then
+    local key = cmd == "npcplates" and "npcs" or (cmd == "enemyplates" and "enemies" or "friends")
+    local def = GamePlates[key]
     if arg == "" then
-      local on = NpcPlates()
-      Print(string.format("npcplates %s (the game's friendly NPC nameplates setting)",
-        on == nil and "unknown" or (on and "on" or "off")))
+      Print(string.format("%s %s (the game's %s setting)", cmd, GamePlates.Text(key), def.what))
       return
     end
-    local ok, why = SetNpcPlates(arg)
+    local ok, why = GamePlates.Set(key, arg)
     if not ok then
-      Print(string.format("npcplates %q: %s; nothing changed", arg, NPC_PLATES_REFUSED[why] or tostring(why)))
+      Print(string.format("%s %q: %s; nothing changed", cmd, arg, GamePlates.Refused(key, why)))
       return
     end
-    Print("npcplates " .. (NpcPlates() and "on" or "off"))
+    Print(cmd .. " " .. GamePlates.Text(key))
   elseif cmd == "softinteract" then
     if arg == "" then
       local on, raw = SoftInteract.Get()
