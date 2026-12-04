@@ -255,6 +255,8 @@ local unitAPI = {
   RAID_CLASS_COLORS = type(RAID_CLASS_COLORS) == "table" and RAID_CLASS_COLORS or nil,
   -- Friendly NPCs' subtitle: C_TooltipInfo.GetUnit(unit), its second line; missing = no subtitle.
   GetTooltipUnit = Field(C_TooltipInfo, "GetUnit"),
+  -- Whether an atlas exists, to swap a grey "unable" cursor for its coloured one (Core.ColorCursor).
+  GetAtlasInfo = Field(C_Texture, "GetAtlasInfo"),
   -- Service NPCs' icon: the client's own cursor icon for the unit (documented for the Forever
   -- client 1.60.1); missing = no icon. GetCursorProbe (set below) gives Core.ServiceLookup a
   -- hidden texture to ask it on before the plate is drawn.
@@ -3348,8 +3350,10 @@ local function CursorIconText(unit)
       has and (", cursor " .. (name ~= "" and name or "unreadable")
         .. (Core.GenericCursor(name) and " (generic)" or "")) or "")
   end
-  return string.format("cursor icon: %s; %s", Core.CursorIcon(unitAPI, tex, unit) and "yes" or "no",
-    table.concat(parts, "; "))
+  local shown = Core.CursorIcon(unitAPI, tex, unit)
+  return string.format("cursor icon: %s; %s%s", shown and "yes" or "no", table.concat(parts, "; "),
+    shown and ("; shown as " .. (Core.CursorName(unitAPI, tex) ~= "" and Core.CursorName(unitAPI, tex)
+      or "unreadable")) or "")
 end
 
 -- ClassText gives unit's class token and class colour, and the colour its name gets, e.g.

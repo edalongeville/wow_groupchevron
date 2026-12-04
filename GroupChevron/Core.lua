@@ -997,6 +997,74 @@ function Core.AskCursor(api, tex, unit, lowPriority)
   return true, Core.CursorName(api, tex)
 end
 
+-- ColorCursor turns the grey "unable" cursor tex was painted with into its coloured version. Seen
+-- in game (0.25.0 test): out of interaction range the game gives the unable cursor
+-- ("Crosshair_UnableTaxi_64", grey), in range the coloured one, and a plate keeps the one it got
+-- when drawn. For every name GetAtlas or GetTexture returns that contains "unable" (any case),
+-- the same name without that word is tried: as an atlas when api.GetAtlasInfo knows it, else as a
+-- texture path when the name is one. It also calls tex:SetDesaturated(false), in case the game
+-- greys the picture that way. It returns the name put on tex, or nil when nothing was swapped.
+-- Not verified in game yet: which of these the client needs.
+local UNABLE = "[Uu][Nn][Aa][Bb][Ll][Ee]"
+
+function Core.ColorCursor(api, tex)
+  if type(tex) ~= "table" then
+    return nil
+  end
+  local function method(name)
+    local ok, fn = pcall(function() return tex[name] end)
+    return ok and type(fn) == "function" and fn or nil
+  end
+  local desaturate = method("SetDesaturated")
+  if desaturate then
+    pcall(desaturate, tex, false)
+  end
+  local names = {}
+  for _, getter in ipairs({ "GetAtlas", "GetTexture" }) do
+    local fn = method(getter)
+    if fn then
+      local res = { pcall(fn, tex) }
+      if res[1] then
+        for i = 2, #res do
+          local v = res[i]
+          if type(v) == "string" and not isSecret(api, v) and v:find(UNABLE) then
+            names[#names + 1] = v
+          end
+        end
+      end
+    end
+  end
+  local getInfo = type(api) == "table" and type(api.GetAtlasInfo) == "function" and api.GetAtlasInfo or nil
+  local setAtlas, setTexture = method("SetAtlas"), method("SetTexture")
+  for _, unable in ipairs(names) do
+    local colored = unable:gsub(UNABLE, "")
+    -- "Cursor Crosshair_UnableTaxi_64" was printed: try the whole string and its last word.
+    local candidates = { colored }
+    local last = colored:match("(%S+)$")
+    if last and last ~= colored then
+      candidates[#candidates + 1] = last
+    end
+    for _, name in ipairs(candidates) do
+      if setAtlas and getInfo then
+        local ok, info = pcall(getInfo, name)
+        if ok and type(info) == "table" and not isSecret(api, info) then
+          local done, loaded = pcall(setAtlas, tex, name)
+          if done and loaded ~= false then
+            return name
+          end
+        end
+      end
+      if setTexture and name:find("[/\\]") then
+        local done, loaded = pcall(setTexture, tex, name)
+        if done and loaded ~= false then
+          return name
+        end
+      end
+    end
+  end
+  return nil
+end
+
 -- CursorIcon puts on tex the icon of the game's cursor for unit and returns true; false when unit
 -- has none, only a generic one (GenericCursor), or it cannot be asked (missing function, error,
 -- secret value, any answer but true). It asks api.SetUnitCursorTexture(tex, unit, nil, nil, true)
@@ -1012,6 +1080,7 @@ function Core.CursorIcon(api, tex, unit)
   for _, lowPriority in ipairs({ false, true }) do
     local has, name = Core.AskCursor(api, tex, unit, lowPriority or nil)
     if has and not Core.GenericCursor(name) then
+      Core.ColorCursor(api, tex)
       return true
     end
   end

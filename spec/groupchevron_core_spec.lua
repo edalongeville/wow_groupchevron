@@ -2082,6 +2082,42 @@ describe("Core service NPCs", function()
     assert.are.equal("crosshair_unabletaxi_64", Core.CursorName({}, tex))
   end)
 
+  it("swaps a grey unable cursor for its coloured version", function()
+    -- fakeTex is a texture painted with texture (and atlas), recording what is put on it.
+    local function fakeTex(texture, atlas)
+      local t = { texture = texture, atlas = atlas }
+      function t:GetTexture() return self.texture end
+      function t:GetAtlas() return self.atlas end
+      function t:SetAtlas(name) self.atlas, self.texture = name, nil end
+      function t:SetTexture(path) self.texture, self.atlas = path, nil end
+      function t:SetDesaturated(v) self.desaturated = v end
+      return t
+    end
+    local atlases = { Crosshair_Taxi_64 = true, ["Crosshair_Innkeeper_64"] = true }
+    local api = { GetAtlasInfo = function(name) return atlases[name] and { width = 64 } or nil end }
+    -- An atlas: the name without "Unable".
+    local tex = fakeTex(nil, "Crosshair_UnableTaxi_64")
+    assert.are.equal("Crosshair_Taxi_64", Core.ColorCursor(api, tex))
+    assert.are.equal("Crosshair_Taxi_64", tex.atlas)
+    assert.is_false(tex.desaturated)
+    -- As printed in game ("Cursor Crosshair_UnableTaxi_64"): its last word.
+    tex = fakeTex("Cursor Crosshair_UnableTaxi_64")
+    assert.are.equal("Crosshair_Taxi_64", Core.ColorCursor(api, tex))
+    -- A texture path, any case.
+    tex = fakeTex("Interface\\Cursor\\Crosshair\\unableInnkeeper")
+    assert.are.equal("Interface\\Cursor\\Crosshair\\Innkeeper", Core.ColorCursor({}, tex))
+    assert.are.equal("Interface\\Cursor\\Crosshair\\Innkeeper", tex.texture)
+    -- Already coloured, an unknown atlas, or no texture: nothing swapped, never an error.
+    tex = fakeTex(nil, "Crosshair_Taxi_64")
+    assert.is_nil(Core.ColorCursor(api, tex))
+    assert.are.equal("Crosshair_Taxi_64", tex.atlas)
+    tex = fakeTex(nil, "Crosshair_UnableBank_64")
+    assert.is_nil(Core.ColorCursor(api, tex))
+    assert.are.equal("Crosshair_UnableBank_64", tex.atlas)
+    assert.is_nil(Core.ColorCursor(api, nil))
+    assert.is_nil(Core.ColorCursor(api, { GetAtlas = function() error("x") end }))
+  end)
+
   it("asks again with the low-priority cursors when the first answer is no", function()
     -- Seen in game: a flight master out of range answers only with includeLowPriority.
     local api = npcAPI(nil, nil, {})

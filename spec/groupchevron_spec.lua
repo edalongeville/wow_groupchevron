@@ -3871,9 +3871,10 @@ describe("GroupChevron", function()
       assert.are_not.equal(frame.tex, npc.calls[1][1])
     end)
 
-    it("shows a flight master out of range, whose cursor is a low-priority one", function()
+    it("shows a flight master out of range, whose cursor is a low-priority one, in colour", function()
       local UNABLE = "Crosshair_UnableTaxi_64"
       local opts = npcClient({ subtitle = "Gryphon Master" }, { npccompact = false })
+      opts.overrides.C_Texture = { GetAtlasInfo = function(name) return name == "Crosshair_Taxi_64" and {} or nil end }
       opts.overrides.SetUnitCursorTexture = function(tex, unit, _, lowPriority)
         if unit ~= "nameplate5" or lowPriority ~= true then
           return false
@@ -3886,7 +3887,10 @@ describe("GroupChevron", function()
       showNPC(env, plate)
       local frame, texture = icon(env, plate)
       assert.is_true(frame.shown)
-      assert.are.equal(UNABLE, texture)
+      -- The grey unable cursor, swapped for the coloured atlas.
+      assert.are.equal("Crosshair_Taxi_64", texture)
+      assert.are.equal("Crosshair_Taxi_64", frame.tex.atlas)
+      assert.are_not.equal(UNABLE, frame.tex.texture)
       assert.is_false(printedContains(env, "error in"))
     end)
 
@@ -4311,7 +4315,7 @@ describe("GroupChevron", function()
       env.slash("debug")
       assert.is_true(printedContains(env, "target service NPC: yes (the game has a cursor icon for it); "
         .. "cursor icon: yes; first ask: true, cursor interface\\cursor\\taxi; "
-        .. "low-priority ask: true, cursor interface\\cursor\\taxi"))
+        .. "low-priority ask: true, cursor interface\\cursor\\taxi; shown as interface\\cursor\\taxi"))
       assert.is_false(printedContains(env, "error in"))
     end)
   end)
