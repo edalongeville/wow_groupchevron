@@ -3567,7 +3567,7 @@ local function SlashStatus()
     plates == nil and "unknown" or (plates and "on" or "off"),
     SoftInteract.Get() == nil and "unknown" or (SoftInteract.Get() and "on" or "off"), services,
     ServiceText("target", "target")))
-  Print(string.format("game nameplates: enemies %s (V), friendly players %s (Shift+V), friendly NPCs %s",
+  Print(string.format("game nameplates: enemies %s, friendly players %s, friendly NPCs %s",
     GamePlates.Text("enemies"), GamePlates.Text("friends"), GamePlates.Text("npcs")))
   Print(string.format("name font: %s", tostring(db.font)))
   local c = 0
