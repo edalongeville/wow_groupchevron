@@ -4651,7 +4651,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient()
       load({ overrides = overrides })
       local total = 0
-      for name, count in pairs({ ["Friendly players"] = 4, ["Quest mobs"] = 2, NPCs = 1 }) do
+      for name, count in pairs({ Main = 1, ["Friendly players"] = 5, ["Quest mobs"] = 3, NPCs = 1 }) do
         local content = page(rec, name)
         local boxes = {}
         for _, c in ipairs(rec.created) do
@@ -4675,8 +4675,7 @@ describe("GroupChevron", function()
         local last, reset = boxes[#boxes], resetButton(rec, name)
         assert.is_true(last.points[1][5] - last.h > reset.points[1][5], name)
       end
-      assert.are.equal(7, total)
-      assert.is_table(resetButton(rec, "Main"))
+      assert.are.equal(10, total)
     end)
 
     it("uses SetBackdrop for the frame border when the client has it", function()
@@ -4691,7 +4690,7 @@ describe("GroupChevron", function()
         return decorate(f, kind, parent, template)
       end
       load({ overrides = overrides })
-      assert.are.equal(7, #seen)
+      assert.are.equal(10, #seen)
       assert.are.equal(1, seen[1].edgeSize)
       assert.is_not_nil(rec.created)
     end)
@@ -5104,11 +5103,119 @@ describe("GroupChevron", function()
       assert.is_true(hostile[1].shown)
     end)
 
+    -- plateClient returns widgetClient overrides with the game nameplates settings in cvars
+    -- (name -> "1" / "0"; a name missing from it does not exist) and combat while cvars.combat.
+    local function plateClient(cvars)
+      local overrides, rec = widgetClient()
+      overrides.C_CVar = {
+        GetCVar = function(name) return cvars[name] end,
+        SetCVar = function(name, v)
+          if cvars[name] ~= nil then
+            cvars[name] = v
+          end
+        end,
+      }
+      overrides.InCombatLockdown = function() return cvars.combat == true end
+      return overrides, rec
+    end
+
+    it("shows the game nameplates on the Main page and on each own page, both in step", function()
+      -- The Forever client's names (its V and Shift+V bindings).
+      local cvars = { nameplateShowEnemies = "1", nameplateShowFriendlyPlayers = "0", nameplateShowFriendlyNpcs = "1" }
+      local overrides, rec = plateClient(cvars)
+      local env = load({ overrides = overrides })
+      -- Created last: 12 to 16, after the 11 other checkboxes (the NPCs page's npcplates is the 8th).
+      local mainEnemies, mainFriends, mainNpcs = widget(rec, "CheckButton", 12), widget(rec, "CheckButton", 13),
+        widget(rec, "CheckButton", 14)
+      local playersFriends, questsEnemies = widget(rec, "CheckButton", 15), widget(rec, "CheckButton", 16)
+      local npcsNpcs = widget(rec, "CheckButton", 8)
+      assert.are.equal(page(rec, "Main"), mainEnemies.parent)
+      assert.are.equal(page(rec, "Main"), mainNpcs.parent)
+      assert.are.equal(page(rec, "Friendly players"), playersFriends.parent)
+      assert.are.equal(page(rec, "Quest mobs"), questsEnemies.parent)
+      assert.are.equal(page(rec, "NPCs"), npcsNpcs.parent)
+      -- At the top of their page: above every other widget placed on it.
+      for _, top in ipairs({ { "Friendly players", playersFriends }, { "Quest mobs", questsEnemies } }) do
+        local content = page(rec, top[1])
+        assert.are.equal(-80, top[2].points[1][5])
+        for _, c in ipairs(rec.created) do
+          if c.parent == content and c.f ~= top[2] and c.f.points[1] and c.kind ~= "Frame" then
+            assert.is_true(c.f.points[1][5] < -80, top[1])
+          end
+        end
+      end
+      rec.frame.scripts.OnShow(rec.frame)
+      assert.are.same({ true, false, true, false, true, true },
+        { mainEnemies.checked, mainFriends.checked, mainNpcs.checked, playersFriends.checked, questsEnemies.checked,
+          npcsNpcs.checked })
+      -- Shift+V from a page: the game setting and the Main page's copy follow.
+      playersFriends.checked = true
+      playersFriends.scripts.OnClick(playersFriends)
+      assert.are.equal("1", cvars.nameplateShowFriendlyPlayers)
+      assert.is_true(mainFriends.checked)
+      -- V from the Main page: the Quest mobs page's copy follows.
+      mainEnemies.checked = false
+      mainEnemies.scripts.OnClick(mainEnemies)
+      assert.are.equal("0", cvars.nameplateShowEnemies)
+      assert.is_false(questsEnemies.checked)
+      -- The friendly NPCs: the NPCs page's box and the Main page's one.
+      npcsNpcs.checked = false
+      npcsNpcs.scripts.OnClick(npcsNpcs)
+      assert.are.equal("0", cvars.nameplateShowFriendlyNpcs)
+      assert.is_false(mainNpcs.checked)
+      -- The keys (V) change the setting while the panel is open: CVAR_UPDATE shows it.
+      cvars.nameplateShowEnemies = "1"
+      env.fire("CVAR_UPDATE", "nameplateShowEnemies", "1")
+      assert.is_true(mainEnemies.checked)
+      assert.is_true(questsEnemies.checked)
+      cvars.nameplateShowFriendlyPlayers = "0"
+      env.fire("CVAR_UPDATE", "nameplateShowFriendlyPlayers", "0")
+      assert.is_false(mainFriends.checked)
+      assert.is_false(playersFriends.checked)
+      cvars.nameplateShowFriendlyPlayers = "1"
+      env.fire("CVAR_UPDATE", "nameplateShowFriendlyPlayers", "1")
+      -- In combat: refused, said, and the boxes show the setting unchanged.
+      cvars.combat = true
+      mainFriends.checked = false
+      mainFriends.scripts.OnClick(mainFriends)
+      assert.are.equal("1", cvars.nameplateShowFriendlyPlayers)
+      assert.is_true(mainFriends.checked)
+      assert.is_true(printedContains(env,
+        "friendly player nameplates not changed: the game does not allow it in combat"))
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
+    it("shows and sets the game nameplates with /gchev enemyplates, friendplates and npcplates", function()
+      -- An older client's name for the friendly players (nameplateShowFriends): still found.
+      local cvars = { nameplateShowEnemies = "1", nameplateShowFriends = "0" }
+      local overrides = plateClient(cvars)
+      local env = load({ overrides = overrides })
+      env.slash("")
+      assert.is_true(printedContains(env, "game nameplates: enemies on, friendly players off, friendly NPCs unknown"))
+      env.slash("friendplates")
+      assert.is_true(printedContains(env, "friendplates off (the game's friendly player nameplates setting)"))
+      env.slash("friendplates on")
+      assert.are.equal("1", cvars.nameplateShowFriends)
+      assert.is_true(printedContains(env, "friendplates on"))
+      env.slash("enemyplates off")
+      assert.are.equal("0", cvars.nameplateShowEnemies)
+      env.slash("enemyplates maybe")
+      assert.is_true(printedContains(env, "use /gchev enemyplates on or /gchev enemyplates off; nothing changed"))
+      env.slash("npcplates on")
+      assert.is_true(printedContains(env,
+        "this client has no friendly NPC nameplates setting (nameplateShowFriendlyNpcs or nameplateShowFriendlyNPCs)"))
+      cvars.combat = true
+      env.slash("enemyplates on")
+      assert.are.equal("0", cvars.nameplateShowEnemies)
+      assert.is_true(printedContains(env, "try again out of combat; nothing changed"))
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
     it("has a Show level checkbox in the Friendlies section, reset by Reset to defaults", function()
       local overrides, rec = widgetClient()
       local env = load({ overrides = overrides })
       local levelBox = widget(rec, "CheckButton", 7)
-      assert.is_nil(widget(rec, "CheckButton", 12))
+      assert.is_nil(widget(rec, "CheckButton", 17))
       rec.frame.scripts.OnShow(rec.frame)
       assert.is_true(levelBox.checked)
       levelBox.checked = false
