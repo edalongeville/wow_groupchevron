@@ -5134,6 +5134,16 @@ describe("GroupChevron", function()
       assert.are.equal(page(rec, "Friendly players"), playersFriends.parent)
       assert.are.equal(page(rec, "Quest mobs"), questsEnemies.parent)
       assert.are.equal(page(rec, "NPCs"), npcsNpcs.parent)
+      -- At the top of their page: above every other widget placed on it.
+      for _, top in ipairs({ { "Friendly players", playersFriends }, { "Quest mobs", questsEnemies } }) do
+        local content = page(rec, top[1])
+        assert.are.equal(-80, top[2].points[1][5])
+        for _, c in ipairs(rec.created) do
+          if c.parent == content and c.f ~= top[2] and c.f.points[1] and c.kind ~= "Frame" then
+            assert.is_true(c.f.points[1][5] < -80, top[1])
+          end
+        end
+      end
       rec.frame.scripts.OnShow(rec.frame)
       assert.are.same({ true, false, true, false, true, true },
         { mainEnemies.checked, mainFriends.checked, mainNpcs.checked, playersFriends.checked, questsEnemies.checked,

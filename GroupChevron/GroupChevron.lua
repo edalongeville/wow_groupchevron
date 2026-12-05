@@ -2452,6 +2452,16 @@ local function BuildPanel()
   -- are called), switched before each section. Every page refreshes all the controls when it is
   -- shown.
   local content
+  -- The Friendly players and Quest mobs pages start with their Game nameplates group (created
+  -- last, at the top): every other widget of these pages is laid out GAME_PLATES_ROOM lower than
+  -- its y below says (DY, applied where each widget is placed). The group is 72 high, 10 above the
+  -- next one, as the other groups.
+  local GAME_PLATES_ROOM = 82
+  local shifted, noShift = {}, false
+  local function DY()
+    return (not noShift and shifted[content]) and -GAME_PLATES_ROOM or 0
+  end
+
   local function NewPage(title, height)
     local panel = CreateFrame("Frame", nil, nil)
     panel.name = title
@@ -2490,14 +2500,16 @@ local function BuildPanel()
   local pages = {
     root = NewPage("GroupChevron", 120),
     main = NewPage(L("page_main"), 300),
-    players = NewPage(L("page_players"), 1170),
-    quests = NewPage(L("page_quests"), 650),
+    players = NewPage(L("page_players"), 1090 + GAME_PLATES_ROOM),
+    quests = NewPage(L("page_quests"), 580 + GAME_PLATES_ROOM),
     npcs = NewPage(L("page_npcs"), 340),
   }
 
+  shifted[pages.players.content], shifted[pages.quests.content] = true, true
+
   local function Label(text, x, y, template)
     local fs = content:CreateFontString(nil, "ARTWORK", template or "GameFontHighlight")
-    fs:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
+    fs:SetPoint("TOPLEFT", content, "TOPLEFT", x, y + DY())
     fs:SetText(text)
     return fs
   end
@@ -2514,17 +2526,19 @@ local function BuildPanel()
     rootTitle = rootTitle .. " " .. version
   end
   -- Page titles: "GroupChevron" on the category, "GroupChevron - <page>" on each sub-category.
+  noShift = true -- the titles stay at the top
   for _, key in ipairs({ "root", "main", "players", "quests", "npcs" }) do
     content = pages[key].content
     Label(key == "root" and rootTitle or ("GroupChevron - " .. pages[key].title), 16, -16, "GameFontNormalLarge")
   end
+  noShift = false
   content = pages.root.content
   Label(L("choose_section"), 16, -52)
 
   local function Checkbox(text, y, onClick, x)
     x = x or 16
     local cb = CreateFrame("CheckButton", nil, content, "UICheckButtonTemplate")
-    cb:SetPoint("TOPLEFT", content, "TOPLEFT", x, y)
+    cb:SetPoint("TOPLEFT", content, "TOPLEFT", x, y + DY())
     Label(text, x + 32, y - 6)
     cb:SetScript("OnClick", function(self)
       if refreshing then
@@ -2542,7 +2556,7 @@ local function BuildPanel()
   local function Swatch(y, get, set, command)
     local swatch = CreateFrame("Button", nil, content)
     swatch:SetSize(24, 24)
-    swatch:SetPoint("TOPLEFT", content, "TOPLEFT", 160, y)
+    swatch:SetPoint("TOPLEFT", content, "TOPLEFT", 160, y + DY())
     local border = swatch:CreateTexture(nil, "BACKGROUND")
     border:SetAllPoints(swatch)
     border:SetColorTexture(1, 1, 1, 1)
@@ -2588,7 +2602,7 @@ local function BuildPanel()
     end
     if ok and type(box) == "table" then
       box:SetSize(584, height)
-      box:SetPoint("TOPLEFT", content, "TOPLEFT", 8, y)
+      box:SetPoint("TOPLEFT", content, "TOPLEFT", 8, y + DY())
       local done = false
       if type(box.SetBackdrop) == "function" and type(box.SetBackdropBorderColor) == "function" then
         done = pcall(function()
@@ -2665,7 +2679,7 @@ local function BuildPanel()
     geometry = geometry or { 16, 160, 220, 392 }
     Label(text, geometry[1], y)
     local s = CreateFrame("Slider", nil, content, "OptionsSliderTemplate")
-    s:SetPoint("TOPLEFT", content, "TOPLEFT", geometry[2], y - 4)
+    s:SetPoint("TOPLEFT", content, "TOPLEFT", geometry[2], y - 4 + DY())
     s:SetWidth(geometry[3])
     s:SetMinMaxValues(min, max)
     s:SetValueStep(step)
@@ -2724,7 +2738,7 @@ local function BuildPanel()
   local function ResetButton(y, key)
     local button = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
     button:SetSize(160, 24)
-    button:SetPoint("TOPLEFT", content, "TOPLEFT", 16, y)
+    button:SetPoint("TOPLEFT", content, "TOPLEFT", 16, y + DY())
     button:SetText(L("reset"))
     button:SetScript("OnClick", function()
       SafeCall("options reset", ResetPage, key)
@@ -2766,7 +2780,7 @@ local function BuildPanel()
   -- when their textures cannot be loaded.
   local function Preview(swatchY, single, get, thicknessKind, sizeKind, questIcons)
     local items = {}
-    local squareTop = swatchY + 6
+    local squareTop = swatchY + 6 + DY()
     -- A grey rounded square, so that the colour and the black outline both stand out (a plain
     -- square when the client cannot load the texture).
     -- The page this preview is on: `content` moves on to other pages before Update runs.
@@ -3028,15 +3042,16 @@ local function BuildPanel()
   -- The other pages' Reset buttons, below their sections (created last: the specs find buttons
   -- by creation order).
   content = pages.players.content
-  ResetButton(-1126, "players")
+  ResetButton(-1046, "players")
   content = pages.quests.content
-  ResetButton(-610, "quests")
+  ResetButton(-538, "quests")
   content = pages.npcs.content
   ResetButton(-334, "npcs")
 
-  -- The game nameplates (V, Shift+V, friendly NPCs): all three on the Main page, and each on its
-  -- own page (enemies on Quest mobs, friendly players on Friendly players; the friendly NPCs one
-  -- is npcPlatesBox above). Both copies change the same game setting and RefreshPanel keeps them in
+  -- The game nameplates (V, Shift+V, friendly NPCs): all three on the Main page, and each at the
+  -- top of its own page (enemies on Quest mobs, friendly players on Friendly players, in the room
+  -- GAME_PLATES_ROOM leaves there; the friendly NPCs one is npcPlatesBox above). Both copies
+  -- change the same game setting and RefreshPanel keeps them in
   -- step (CVAR_UPDATE too, for the keys). Created last: the specs find widgets by creation order.
   local function GameBox(key, label, y, x)
     local box = Checkbox(L(label), y, function(v)
@@ -3056,12 +3071,14 @@ local function BuildPanel()
   GameBox("enemies", "enemy_plates", -128)
   GameBox("friends", "friend_plates", -168)
   GameBox("npcs", "npc_plates", -208)
+  noShift = true
   content = pages.players.content
-  Group(L("game_plates"), -1040, 72)
-  GameBox("friends", "friend_plates", -1072)
+  Group(L("game_plates"), -48, 72)
+  GameBox("friends", "friend_plates", -80)
   content = pages.quests.content
-  Group(L("game_plates"), -530, 72)
-  GameBox("enemies", "enemy_plates", -562)
+  Group(L("game_plates"), -48, 72)
+  GameBox("enemies", "enemy_plates", -80)
+  noShift = false
   gameBoxes[#gameBoxes + 1] = { "npcs", npcPlatesBox }
 
   -- The GroupChevron category and its sub-categories. A client without sub-categories gets one
