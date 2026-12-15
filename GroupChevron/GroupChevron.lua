@@ -114,6 +114,9 @@ local iconCaches = { high = setmetatable({}, { __mode = "k" }), low = setmetatab
 local RaidIcon = {
   high = setmetatable({}, { __mode = "k" }), low = setmetatable({}, { __mode = "k" }),
   anchors = setmetatable({}, { __mode = "k" }), faded = setmetatable({}, { __mode = "k" }),
+  -- moved: UnitFrame -> { frame = Blizzard's RaidTargetFrame, points = its points before we moved it }
+  -- while it sits above the name (the mark cannot be read: see RaidIcon.Move).
+  moved = setmetatable({}, { __mode = "k" }),
 }
 -- marks: UnitFrame -> { fs = name FontString or nil, orig = Blizzard's { r, g, b, a } or nil,
 -- applied = our last { r, g, b } } while its plate is marked.
@@ -1641,6 +1644,9 @@ local function CompactParts(plate, uf, showHealth)
   if labels[plate] then
     keep[labels[plate].frame] = true
   end
+  if RaidIcon.moved[plate] then
+    keep[RaidIcon.moved[plate].frame] = true
+  end
   local parts = {}
   for _, ancestor in ipairs(chain) do
     for _, getter in ipairs({ "GetChildren", "GetRegions" }) do
@@ -1723,10 +1729,68 @@ function RaidIcon.Get(plate, uf, cache)
   return frame
 end
 
+-- RaidIcon.Move anchors Blizzard's RaidTargetFrame centred GAP above anchor, at alpha 1 (kept out of
+-- compact mode's fade by CompactParts), its points recorded the first time to be given back by
+-- RaidIcon.Unmove. False when the plate has no such frame or it cannot be moved.
+function RaidIcon.Move(plate, uf, anchor)
+  local frame = Field(uf, "RaidTargetFrame")
+  if type(frame) ~= "table" or not anchor or type(Field(frame, "SetPoint")) ~= "function" then
+    return false
+  end
+  local rec = RaidIcon.moved[plate]
+  if rec and rec.frame ~= frame then
+    RaidIcon.Unmove(plate)
+    rec = nil
+  end
+  if not rec then
+    rec = { frame = frame, points = {} }
+    local n = Method(frame, "GetNumPoints")
+    for i = 1, type(n) == "number" and n or 0 do
+      local point = Results(frame, "GetPoint", i)
+      if point then
+        rec.points[#rec.points + 1] = point
+      end
+    end
+    RaidIcon.moved[plate] = rec
+  end
+  Method(frame, "ClearAllPoints")
+  if not Results(frame, "SetPoint", "BOTTOM", anchor, "TOP", 0, GAP) then
+    RaidIcon.Unmove(plate)
+    return false
+  end
+  Method(frame, "SetAlpha", 1)
+  -- Compact mode may have faded it before: it is no longer one of the parts it holds.
+  local held = hidden[plate]
+  if held and held.set[frame] then
+    held.set[frame], owners[frame] = nil, nil
+    for i, part in ipairs(held.list) do
+      if part == frame then
+        table.remove(held.list, i)
+        break
+      end
+    end
+  end
+  return true
+end
+
+-- RaidIcon.Unmove gives Blizzard's RaidTargetFrame back the points it had before RaidIcon.Move.
+function RaidIcon.Unmove(plate)
+  local rec = RaidIcon.moved[plate]
+  if not rec then
+    return
+  end
+  RaidIcon.moved[plate] = nil
+  Method(rec.frame, "ClearAllPoints")
+  for _, point in ipairs(rec.points) do
+    Method(rec.frame, "SetPoint", unpack(point, 1, point.n))
+  end
+end
+
 -- RaidIcon.Hide hides our icons on the plate and gives Blizzard's RaidTargetFrame its alpha back,
 -- unless compact mode holds it (Uncompact gives it back then).
 function RaidIcon.Hide(plate)
   RaidIcon.anchors[plate] = nil
+  RaidIcon.Unmove(plate)
   for _, cache in ipairs({ RaidIcon.high, RaidIcon.low }) do
     if cache[plate] then
       cache[plate]:Hide()
@@ -1763,11 +1827,25 @@ end
 function RaidIcon.Place(plate, uf, unit)
   local anchors = RaidIcon.anchors[plate]
   local index = anchors and Core.RaidTargetIndex(unitAPI, unit)
+  if anchors and not index then
+    -- No mark, or one the client keeps secret: Blizzard's own frame, which shows and hides itself
+    -- with the mark, is moved above the name instead (seen in game: the index is secret).
+    for _, cache in ipairs({ RaidIcon.high, RaidIcon.low }) do
+      if cache[plate] then
+        cache[plate]:Hide()
+      end
+    end
+    RaidIcon.faded[plate] = nil
+    if RaidIcon.Move(plate, uf, anchors.low or anchors.high) then
+      return
+    end
+  end
   if not index or not RaidIcon.Show(plate, uf, RaidIcon.high, anchors.high, index) then
     RaidIcon.Hide(plate)
     RaidIcon.anchors[plate] = anchors
     return
   end
+  RaidIcon.Unmove(plate)
   Method(RaidIcon.high[plate], "SetAlpha", 1)
   if RaidIcon.Show(plate, uf, RaidIcon.low, anchors.low, index) then
     Method(RaidIcon.low[plate], "SetAlpha", 0)
@@ -1829,6 +1907,9 @@ local function Compact(plate, uf, unit, level, bar, subtitle)
     end
     RaidIcon.anchors[plate] = { high = shown or fs }
   end
+  -- Before the parts are listed: a moved Blizzard frame and our icons are kept out of the fade. Our
+  -- icons get alphas 1 / 0, and FollowBar below picks the copy shown.
+  RaidIcon.Place(plate, uf, unit)
   local parts = CompactParts(plate, uf, hurt)
   if not parts then
     Uncompact(plate)
@@ -1888,8 +1969,6 @@ local function Compact(plate, uf, unit, level, bar, subtitle)
       Method(part, "SetAlpha", 0)
     end
   end
-  -- Placed again here (alphas 1 / 0) so that FollowBar right after picks the copy shown.
-  RaidIcon.Place(plate, uf, unit)
   FollowBar(plate, unit, curve, alpha, barDriven and driven, hurt)
 end
 
@@ -3854,7 +3933,8 @@ local function SlashDebug(arg)
   local raidIndex = Raw(GetRaidTargetIndex, unit)
   Print(string.format("debug: raid target %s, ours %s, Blizzard's frame %s", raidIndex,
     RaidIcon.high[uf] and Method(RaidIcon.high[uf], "IsShown") and "shown" or "not shown",
-    type(Field(uf, "RaidTargetFrame")) == "table" and "found" or "not found"))
+    type(Field(uf, "RaidTargetFrame")) == "table"
+      and (RaidIcon.moved[uf] and "found, moved above the name" or "found, in place") or "not found"))
   -- Blizzard's name on this plate, and whether ours covers it (enemies without a name: Blizzard's
   -- alpha 0 and "covered: no" would be a fade we failed to give back).
   if fs0 then
