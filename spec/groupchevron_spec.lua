@@ -5790,7 +5790,12 @@ describe("GroupChevron nameplate pooling model", function()
 
     local function raidPlate(unit)
       local plate = newTreePlate(unit)
-      plate.UnitFrame.RaidTargetFrame = newPart("Frame", plate.UnitFrame)
+      local frame = newPart("Frame", plate.UnitFrame)
+      plate.UnitFrame.RaidTargetFrame = frame
+      frame.RaidTargetIcon = newPart("Texture", frame)
+      frame.RaidTargetIcon:SetPoint("CENTER", frame, "CENTER", 0, 0)
+      frame.RaidTargetIcon.width = 22
+      frame.RaidTargetIcon.GetHeight = function() return 22 end
       return plate
     end
 
@@ -5862,6 +5867,7 @@ describe("GroupChevron nameplate pooling model", function()
       assert.are.equal(0, #raidFrames(env, enemy))
       assert.is_nil(blizzard.alpha)
       assert.are.equal("RIGHT", blizzard.points[1][1])
+      assert.are.same({ { "CENTER", blizzard, "CENTER", 0, 0 } }, blizzard.RaidTargetIcon.points)
       assert.is_false(printedContains(env, "error in"))
     end)
 
@@ -5874,14 +5880,17 @@ describe("GroupChevron nameplate pooling model", function()
       env.world.plates.nameplate1 = member
       env.world.players.nameplate1, env.world.party.nameplate1 = true, true
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+      local icon = blizzard.RaidTargetIcon
       assert.are.equal(0, #raidFrames(env, member))
-      assert.are.equal(1, #blizzard.points)
-      assert.are.same({ "BOTTOM", env.chevron(member), "TOP", 0, 2 }, blizzard.points[1])
+      -- Only the icon texture moves: the frame (the auras are chained to it) stays put.
+      assert.are.same({ { "RIGHT", member.UnitFrame.HealthBarsContainer, "LEFT", -4, 0 } }, blizzard.points)
+      assert.are.same({ { "BOTTOM", env.chevron(member), "TOP", 0, 2 } }, icon.points)
+      assert.are.same({ 22, 22 }, { icon.w, icon.h })
       assert.are.equal(1, blizzard.alpha)
-      -- Leaving the group: back beside the health bar.
+      -- Leaving the group: the icon goes back into its frame.
       env.world.party.nameplate1 = false
       env.fire("GROUP_ROSTER_UPDATE")
-      assert.are.same({ "RIGHT", member.UnitFrame.HealthBarsContainer, "LEFT", -4, 0 }, blizzard.points[1])
+      assert.are.same({ { "CENTER", blizzard, "CENTER", 0, 0 } }, icon.points)
       assert.is_false(printedContains(env, "error in"))
     end)
 
@@ -5894,9 +5903,10 @@ describe("GroupChevron nameplate pooling model", function()
       env.world.friends.nameplate5 = true
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
       -- Above the low copy of the name (the bar's place), not faded with the bar.
-      assert.are.equal("BOTTOM", uf.RaidTargetFrame.points[1][1])
-      assert.are.equal("TOP", uf.RaidTargetFrame.points[1][3])
-      assert.are_not.equal(env.label(plate), uf.RaidTargetFrame.points[1][2])
+      local icon = uf.RaidTargetFrame.RaidTargetIcon
+      assert.are.equal("BOTTOM", icon.points[1][1])
+      assert.are.equal("TOP", icon.points[1][3])
+      assert.are_not.equal(env.label(plate), icon.points[1][2])
       assert.are.equal(1, uf.RaidTargetFrame.alpha)
       assert.are.equal(0, uf.castBar.alpha)
       -- The game shows it again (a new mark): it stays visible.
