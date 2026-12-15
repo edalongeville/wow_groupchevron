@@ -2058,6 +2058,34 @@ function Core.UnitLevel(api, unit)
   return level
 end
 
+-- RAID_TARGET_TEXTURE is the game's sheet of the eight raid target icons (4 x 4 cells of 64 x 64,
+-- star first, skull eighth), the one Blizzard's own SetRaidTargetIconTexture uses.
+Core.RAID_TARGET_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+
+-- RaidTargetIndex returns the raid target icon set on unit (GetRaidTargetIndex: 1 star ... 8 skull),
+-- or nil: none, a missing function, an error, a secret value or anything but a whole number from 1
+-- to 8.
+function Core.RaidTargetIndex(api, unit)
+  if type(api) ~= "table" or type(unit) ~= "string" or unit == "" or isSecret(api, unit) then
+    return nil
+  end
+  local index = call(api, "GetRaidTargetIndex", unit)
+  if not finite(index) or index ~= math.floor(index) or index < 1 or index > 8 then
+    return nil
+  end
+  return index
+end
+
+-- RaidTargetCoords returns the texture coordinates (left, right, top, bottom) of raid target icon
+-- index (1 to 8) in RAID_TARGET_TEXTURE, or nil for any other index.
+function Core.RaidTargetCoords(index)
+  if not finite(index) or index ~= math.floor(index) or index < 1 or index > 8 then
+    return nil
+  end
+  local col, row = (index - 1) % 4, math.floor((index - 1) / 4)
+  return col * 0.25, (col + 1) * 0.25, row * 0.25, (row + 1) * 0.25
+end
+
 -- NameWithLevel returns "<name> (<level>)" for a level of 1 or more, "<name> (??)" for -1 or
 -- less (unknown to the client), and name alone for anything else (nil, non-number, NaN, 0,
 -- fraction: not readable). A name that is not a non-empty string is returned as it is.

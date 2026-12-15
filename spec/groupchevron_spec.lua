@@ -5765,4 +5765,108 @@ describe("GroupChevron nameplate pooling model", function()
       end)
     end
   end
+
+  describe("raid target icons", function()
+    local SHEET = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
+
+    -- raidFrames returns the raid target icon frames created on a plate's UnitFrame, in creation
+    -- order (the copy above the name first, then the low copy of a compact NPC plate).
+    local function raidFrames(env, plate)
+      local out = {}
+      for _, f in ipairs(env.frames) do
+        if f.parent == plate.UnitFrame and f.tex and f.tex.texture == SHEET then
+          out[#out + 1] = f
+        end
+      end
+      return out
+    end
+
+    -- loadRaid loads the addon with GetRaidTargetIndex reading marks[unit].
+    local function loadRaid(marks, saved, overrides)
+      overrides = overrides or {}
+      overrides.GetRaidTargetIndex = function(unit) return marks[unit] end
+      return load({ saved = saved, overrides = overrides })
+    end
+
+    local function raidPlate(unit)
+      local plate = newTreePlate(unit)
+      plate.UnitFrame.RaidTargetFrame = newPart("Frame", plate.UnitFrame)
+      return plate
+    end
+
+    it("puts the icon of a bar-less friendly NPC (an escort) above its name", function()
+      local marks = { nameplate5 = 8 }
+      local env = loadRaid(marks, { npccompact = true })
+      local plate = raidPlate("nameplate5")
+      env.world.plates.nameplate5 = plate
+      env.world.friends.nameplate5 = true
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
+      local frames = raidFrames(env, plate)
+      assert.are.equal(2, #frames)
+      local high, low = frames[1], frames[2]
+      assert.is_true(high.shown)
+      assert.is_true(low.shown)
+      assert.are.same({ 0.75, 1, 0.25, 0.5 }, high.tex.texcoord) -- the skull
+      -- Centred above our own name (and its low copy, in the faded bar's place).
+      assert.are.equal("BOTTOM", high.points[1][1])
+      assert.are.equal(env.label(plate), high.points[1][2])
+      assert.are.equal("TOP", high.points[1][3])
+      assert.are.equal(0, high.points[1][4])
+      -- Full health: the low copy shows, like the name; Blizzard's icon stays faded.
+      assert.are.equal(0, high.alpha)
+      assert.are.equal(1, low.alpha)
+      assert.are.equal(0, plate.UnitFrame.RaidTargetFrame.alpha)
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
+    it("stacks the icon on a group member's chevron and hides Blizzard's until the mark is cleared", function()
+      local marks = { nameplate1 = 1 }
+      local env = loadRaid(marks)
+      local plate = raidPlate("nameplate1")
+      env.world.plates.nameplate1 = plate
+      env.world.players.nameplate1, env.world.party.nameplate1 = true, true
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+      local frame = raidFrames(env, plate)[1]
+      assert.is_true(frame.shown)
+      assert.are.equal(1, frame.alpha)
+      assert.are.same({ 0, 0.25, 0, 0.25 }, frame.tex.texcoord) -- the star
+      assert.are.equal(env.chevron(plate), frame.points[1][2])
+      assert.are.equal(0, plate.UnitFrame.RaidTargetFrame.alpha)
+      -- Mark cleared: the coalesced refresh hides ours and gives Blizzard's frame back.
+      marks.nameplate1 = nil
+      env.fire("RAID_TARGET_UPDATE")
+      env.runTimers()
+      assert.is_false(frame.shown)
+      assert.are.equal(1, plate.UnitFrame.RaidTargetFrame.alpha)
+      -- Set again: back above the chevron.
+      marks.nameplate1 = 3
+      env.fire("RAID_TARGET_UPDATE")
+      env.runTimers()
+      assert.is_true(frame.shown)
+      assert.are.same({ 0.5, 0.75, 0, 0.25 }, frame.tex.texcoord)
+      -- The plate leaves: Blizzard's frame is given back.
+      env.fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+      assert.is_false(frame.shown)
+      assert.are.equal(1, plate.UnitFrame.RaidTargetFrame.alpha)
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
+    it("leaves plates the addon does not draw, and unreadable marks, to Blizzard", function()
+      local marks = { nameplate2 = 8, nameplate1 = "secret" }
+      local env = loadRaid(marks, nil, { issecretvalue = function(v) return v == "secret" end })
+      local enemy = raidPlate("nameplate2")
+      env.world.plates.nameplate2 = enemy
+      env.world.attackable.nameplate2 = true
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+      assert.are.equal(0, #raidFrames(env, enemy))
+      assert.is_nil(enemy.UnitFrame.RaidTargetFrame.alpha)
+      local member = raidPlate("nameplate1")
+      env.world.plates.nameplate1 = member
+      env.world.players.nameplate1, env.world.party.nameplate1 = true, true
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+      assert.are.equal(0, #raidFrames(env, member))
+      assert.is_nil(member.UnitFrame.RaidTargetFrame.alpha)
+      assert.is_false(printedContains(env, "error in"))
+    end)
+  end)
 end)

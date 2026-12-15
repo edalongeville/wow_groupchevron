@@ -42,6 +42,7 @@ read_globals = {
   "GetDetailedItemLevelInfo",
   "GetFactionInfo",
   "GetGuildInfo",
+  "GetRaidTargetIndex",
   "IsInGroup",
   "GetInventoryItemID",
   "GetInventoryItemLink",
