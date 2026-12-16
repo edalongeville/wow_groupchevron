@@ -1750,7 +1750,7 @@ end
 
 -- RaidIcon.Move anchors the icon texture of Blizzard's RaidTargetFrame centred GAP above anchor, at
 -- its own size. Only the texture moves: the frame stays where it is, since other parts are
--- chained to it (seen in game: the auras, which followed it above the name in 0.26.1). The frame
+-- chained to it (seen in game: the auras, which followed it above the name when the whole frame moved). The frame
 -- is kept at alpha 1, out of compact mode's fade (CompactParts), so the icon shows; it shows and
 -- hides itself with the mark. The texture's points and size are recorded the first time, to be
 -- given back by RaidIcon.Unmove. False when the plate has no such texture or it cannot be moved.
