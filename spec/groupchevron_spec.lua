@@ -5675,18 +5675,17 @@ describe("GroupChevron every plate's name", function()
     assert.are.equal(label, env.chevron(plate).points[1][2])
   end)
 
-  it("keeps the size when the bar's width or the text's cannot be read", function()
-    -- No Blizzard layout: the bar's width is unknown.
+  it("debugs a name whose width or bar width cannot be read, without an error", function()
+    -- No Blizzard layout (the bar's width is unknown) and the text's width unreadable (0, as
+    -- before the font is loaded): the name is still drawn at its size, and /gchev debug says nil.
+    textWidth = function() return 0 end
     local env = load()
     local plate = newTreePlate("nameplate3")
     enemy(env, plate, "nameplate3", string.rep("x", 40))
     assert.are.equal(1, select(2, env.label(plate)).scale)
-    -- The text's width unreadable (0, as before the font is loaded).
-    textWidth = function() return 0 end
-    env = load({ overrides = layout() })
-    plate = newTreePlate("nameplate3")
-    enemy(env, plate, "nameplate3", string.rep("x", 40))
-    assert.are.equal(1, select(2, env.label(plate)).scale)
+    env.world.plates.target = plate
+    env.slash("debug")
+    assert.is_true(printedContains(env, "width nil in a bar of nil"))
     assert.is_false(printedContains(env, "error in"))
   end)
 
