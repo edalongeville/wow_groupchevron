@@ -1178,6 +1178,95 @@ describe("GroupChevron", function()
         end
       end)
 
+      it("puts a compact name without a level on two lines only while the bar is shown", function()
+        local s = {}
+        textWidth = function(t)
+          local widest = 0
+          for line in (t .. "\n"):gmatch("(.-)\n") do
+            widest = math.max(widest, #line)
+          end
+          return 10 * widest
+        end
+        local env, plate = setup(s, {
+          NamePlateDriverFrame = {
+            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
+            GetNamePlateWidth = function() return 154 end,
+          },
+          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
+          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
+        })
+        local _, holder = env.label(plate)
+        local function shown()
+          local out = {}
+          for _, l in ipairs(holder.labels) do
+            local a = l.alpha
+            if secrets[a] ~= nil then
+              a = secrets[a]
+            end
+            assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
+            if a == 1 and l.shown ~= false and l.text and l.text ~= "" then
+              out[#out + 1] = l.text
+            end
+          end
+          table.sort(out)
+          return out
+        end
+        -- No level: hurt, the bar is shown: two lines.
+        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
+        -- Full health, the bar hidden: one line.
+        env.world.health.nameplate2 = { 100, 100 }
+        env.fire("UNIT_HEALTH", "nameplate2")
+        assert.are.same({ "Farbatosz Marokbar" }, shown())
+        env.world.health.nameplate2 = { 40, 100 }
+        env.fire("UNIT_HEALTH", "nameplate2")
+        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
+        textWidth = nil
+        assert.is_false(printedContains(env, "error in"))
+      end)
+
+      it("puts a compact NPC's name on two lines above the bar only, one line in its place", function()
+        local s = {}
+        textWidth = function(t)
+          local widest = 0
+          for line in (t .. "\n"):gmatch("(.-)\n") do
+            widest = math.max(widest, #line)
+          end
+          return 10 * widest
+        end
+        local env, plate = setup(s, {
+          NamePlateDriverFrame = {
+            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
+            GetNamePlateWidth = function() return 154 end,
+          },
+          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
+          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
+        })
+        env.slash("npccompact on")
+        env.world.players.nameplate2 = false
+        env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+        local uf = plate.UnitFrame
+        local high, holder = env.label(plate)
+        local low, top
+        for _, l in ipairs(holder.labels) do
+          if l.points[1] and l.points[1][2] == uf.HealthBarsContainer then
+            low = l
+          elseif l.points[1] and l.points[1][2] == high then
+            top = l
+          end
+        end
+        assert.is_truthy(low)
+        assert.is_truthy(top)
+        -- Above the shown bar: two lines; in the hidden bar's place: one line.
+        assert.are.equal("Farbatosz", top.text)
+        assert.are.equal("Marokbar", high.text:match("^(%S+)"))
+        assert.are.equal("Farbatosz Marokbar", low.text:match("^(%S+ %S+)"))
+        for _, l in ipairs(holder.labels) do
+          assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
+        end
+        textWidth = nil
+        assert.is_false(printedContains(env, "error in"))
+      end)
+
       it("swaps a compact NPC's two name copies with the curves' alphas, never reading them", function()
         local s = {}
         local env, plate = setup(s)
@@ -1214,6 +1303,57 @@ describe("GroupChevron", function()
         env.fire("UNIT_HEALTH", "nameplate2")
         assert.are.equal(0, uf.HealthBarsContainer.alpha)
         assert.are.same({ 0, 1 }, { num(high.alpha), num(low.alpha) })
+        assert.is_false(printedContains(env, "error in"))
+      end)
+
+      it("puts a compact name on two lines only while the bar is shown, never a \"\\n\"", function()
+        local s = {}
+        -- Every character 10 wide: "Farbatosz Marokbar (19)" is too wide for the 130 bar.
+        textWidth = function(t)
+          local widest = 0
+          for line in (t .. "\n"):gmatch("(.-)\n") do
+            widest = math.max(widest, #line)
+          end
+          return 10 * widest
+        end
+        local env, plate = setup(s, {
+          NamePlateDriverFrame = {
+            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
+            GetNamePlateWidth = function() return 154 end,
+          },
+          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
+          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
+        })
+        env.world.levels.nameplate2 = 19
+        env.fire("UNIT_LEVEL", "nameplate2")
+        local _, holder = env.label(plate)
+        -- shown lists the texts of our labels drawn at alpha 1 (the numbers behind the secrets).
+        local function shown()
+          local out = {}
+          for _, l in ipairs(holder.labels) do
+            local a = l.alpha
+            if secrets[a] ~= nil then
+              a = secrets[a]
+            end
+            assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
+            if a == 1 and l.shown ~= false and l.text and l.text ~= "" then
+              out[#out + 1] = l.text
+            end
+          end
+          table.sort(out)
+          return out
+        end
+        -- Hurt: the bar is shown, the name alone on two lines.
+        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
+        -- Full health: the bar is hidden, no bar to fit: the name with its level on one line.
+        env.world.health.nameplate2 = { 100, 100 }
+        env.fire("UNIT_HEALTH", "nameplate2")
+        assert.are.same({ "Farbatosz Marokbar (19)" }, shown())
+        -- Hurt again: two lines again.
+        env.world.health.nameplate2 = { 40, 100 }
+        env.fire("UNIT_HEALTH", "nameplate2")
+        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
+        textWidth = nil
         assert.is_false(printedContains(env, "error in"))
       end)
 
@@ -4505,7 +4645,7 @@ describe("GroupChevron", function()
       assert.are.equal("GroupChevron", rec.name)
       assert.is_table(rec.category)
       -- Its pages are sub-categories, in this order.
-      assert.are.same({ "Main", "Friendly players", "Quest mobs", "NPCs" }, rec.subs)
+      assert.are.same({ "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }, rec.subs)
       env.slash("options")
       assert.are.same({ 42 }, rec.opened)
       env.slash("")
@@ -4614,7 +4754,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient()
       load({ overrides = overrides })
       local contents = {}
-      for _, name in ipairs({ "GroupChevron", "Main", "Friendly players", "Quest mobs", "NPCs" }) do
+      for _, name in ipairs({ "GroupChevron", "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }) do
         local content = page(rec, name)
         assert.is_table(content, name)
         assert.are_not.equal(rec.pages[name], content)
@@ -4672,7 +4812,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient({ noSubcategories = true })
       local env = load({ overrides = overrides })
       assert.are.equal("GroupChevron", rec.name)
-      for _, name in ipairs({ "Main", "Friendly players", "Quest mobs", "NPCs" }) do
+      for _, name in ipairs({ "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }) do
         assert.is_table(rec.pages["GroupChevron - " .. name], name)
       end
       assert.is_false(printedContains(env, "error in"))
@@ -4725,7 +4865,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient()
       load({ overrides = overrides })
       local total = 0
-      for name, count in pairs({ ["Friendly players"] = 4, ["Quest mobs"] = 2, NPCs = 1 }) do
+      for name, count in pairs({ ["Friendly players"] = 4, ["Quest mobs"] = 2, NPCs = 1, Enemies = 1 }) do
         local content = page(rec, name)
         local boxes = {}
         for _, c in ipairs(rec.created) do
@@ -4749,7 +4889,7 @@ describe("GroupChevron", function()
         local last, reset = boxes[#boxes], resetButton(rec, name)
         assert.is_true(last.points[1][5] - last.h > reset.points[1][5], name)
       end
-      assert.are.equal(7, total)
+      assert.are.equal(8, total)
       assert.is_table(resetButton(rec, "Main"))
     end)
 
@@ -4765,7 +4905,7 @@ describe("GroupChevron", function()
         return decorate(f, kind, parent, template)
       end
       load({ overrides = overrides })
-      assert.are.equal(7, #seen)
+      assert.are.equal(8, #seen)
       assert.are.equal(1, seen[1].edgeSize)
       assert.is_not_nil(rec.created)
     end)
@@ -4929,7 +5069,14 @@ describe("GroupChevron", function()
       assert.are.equal(0.6, env.GroupChevronDB.npciconalpha)
       iconAlpha.scripts.OnValueChanged(iconAlpha, 0.05)
       assert.are.equal(0.6, env.GroupChevronDB.npciconalpha)
-      assert.is_nil(widget(rec, "Slider", 28))
+      -- Then, on the Enemies page, their text size (1..3) and name height (-40..40).
+      local enemyText, enemyGap = widget(rec, "Slider", 28), widget(rec, "Slider", 29)
+      assert.are.equal(page(rec, "Enemies"), enemyText.parent)
+      enemyText.scripts.OnValueChanged(enemyText, 1.5)
+      assert.are.equal(1.5, env.GroupChevronDB.enemysize)
+      enemyGap.scripts.OnValueChanged(enemyGap, -6)
+      assert.are.equal(-6, env.GroupChevronDB.enemynamegap)
+      assert.is_nil(widget(rec, "Slider", 30))
       assert.are.equal(2.25, env.GroupChevronDB.textsize)
 
       -- The panel shows the saved gaps when it opens.
@@ -5545,9 +5692,15 @@ describe("GroupChevron every plate's name", function()
     }
   end
 
-  -- Every character 5 wide at scale 1: "x" x 26 = 130, exactly the bar.
+  -- Every character 5 wide at scale 1: "x" x 26 = 130, exactly the bar. The widest line counts.
   before_each(function()
-    textWidth = function(t) return 5 * #t end
+    textWidth = function(t)
+      local widest = 0
+      for line in (t .. "\n"):gmatch("(.-)\n") do
+        widest = math.max(widest, #line)
+      end
+      return 5 * widest
+    end
   end)
   after_each(function()
     textWidth = nil
@@ -5578,62 +5731,125 @@ describe("GroupChevron every plate's name", function()
     assert.is_nil(plate.UnitFrame.classificationIndicator.alpha)
   end)
 
-  it("shrinks a name too long for the health bar instead of cutting it", function()
+  it("never shrinks a name too long for the health bar, nor cuts it", function()
     local env = load({ overrides = layout() })
     local plate = newTreePlate("nameplate3")
-    local long = string.rep("x", 40) -- 200 wide: 130 / 200
+    local long = string.rep("x", 40) -- 200 wide, no space to cut at: wider than the 130 bar
     enemy(env, plate, "nameplate3", long)
     local label, holder = env.label(plate)
     assert.are.equal(long, label.text) -- whole, never "..."
-    assert.are.equal(0.65, holder.scale)
-    -- A shorter name on the same plate gets its size back.
+    assert.are.equal(1, holder.scale)
     plate.UnitFrame.name.text = "Ogre"
     env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
     assert.are.equal("Ogre", label.text)
     assert.are.equal(1, holder.scale)
-    -- Far too long: never below the floor (the name then goes past the bar, still whole).
     plate.UnitFrame.name.text = string.rep("x", 100)
     env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
-    assert.are.equal(0.6, holder.scale)
-    -- /gchev debug on the target shows the fit.
+    assert.are.equal(1, holder.scale)
+    -- /gchev debug on the target shows the name's width and the bar's.
     env.world.plates.target = plate
     env.slash("debug")
     assert.is_true(printedContains(env, "width 500 in a bar of 130"))
   end)
 
-  it("fits the chosen text size and gap to the bar as drawn (barsize), the gap kept in place", function()
-    local env = load({ overrides = layout(), saved = { textsize = 2, barsize = 1.5, namegap = 6 } })
-    local plate = newTreePlate("nameplate1")
-    plate.UnitFrame.name.text = string.rep("x", 18) -- 90 wide: 180 at textsize 2, in a 195 bar
-    env.world.plates.nameplate1 = plate
-    env.world.players.nameplate1, env.world.friends.nameplate1, env.world.party.nameplate1 = true, true, true
-    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+  it("puts a too wide name on two lines at its inner space, never shrunk", function()
+    local env = load({ overrides = layout() })
+    local plate = newTreePlate("nameplate3")
+    local long = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide: too wide
+    enemy(env, plate, "nameplate3", long)
     local label, holder = env.label(plate)
-    assert.are.equal(2, holder.scale)
-    assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 3 }, label.points[1])
-    -- 24 characters: 120 wide, 240 at textsize 2: 195 / 120.
-    plate.UnitFrame.name.text = string.rep("x", 24)
+    -- Each line its own FontString (never a "\n" in one: the client would cut it with "..."):
+    -- the name's label draws the second line, a label on its top the first.
+    assert.are.equal(string.rep("b", 20), label.text)
+    local top
+    for _, l in ipairs(holder.labels) do
+      if l.points[1] and l.points[1][2] == label then
+        top = l
+      end
+    end
+    assert.are.equal(string.rep("a", 20), top.text)
+    assert.are.same({ "BOTTOM", label, "TOP", 0, 0 }, top.points[1])
+    assert.are.equal(label.fontObject, top.fontObject)
+    assert.are.same(label.color, top.color)
+    assert.are.equal(1, top.alpha)
+    for _, l in ipairs(holder.labels) do
+      assert.is_nil(l.text and l.text:find("\n", 1, true))
+    end
+    assert.are.equal(1, holder.scale)
+    -- Still too wide in two lines: two lines, wider than the bar, at full size.
+    plate.UnitFrame.name.text = string.rep("a", 30) .. " " .. string.rep("b", 30)
     env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
-    assert.are.equal(1.625, holder.scale)
-    -- namegap stays 6 in the parent's units: 6 / 1.625 in our frame's.
-    assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 6 / 1.625 }, label.points[1])
-    -- The chevron sits on our name, never scaled with it.
-    assert.are.equal(label, env.chevron(plate).points[1][2])
+    assert.are.equal(string.rep("b", 30), label.text)
+    assert.are.equal(1, holder.scale)
+    -- A name that fits stays on one line, a long one without a space too.
+    plate.UnitFrame.name.text = "Kobold Vermin"
+    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
+    assert.are.equal("Kobold Vermin", label.text)
+    assert.is_false(top.shown) -- the top line goes with the second line
+    plate.UnitFrame.name.text = string.rep("x", 40)
+    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
+    assert.are.equal(string.rep("x", 40), label.text)
+    assert.are.equal(1, holder.scale)
   end)
 
-  it("fits the widest line, the guild under the name included", function()
+  it("splits a name by its own width, whatever its guild line", function()
     local env = load({ overrides = layout(), saved = { compact = false, othersize = 1 } })
     local plate = newTreePlate("nameplate2")
-    plate.UnitFrame.name.text = "Laure"
+    plate.UnitFrame.name.text = "Cover Copperhead" -- 80 wide: fits, one line
     env.world.plates.nameplate2 = plate
     env.world.players.nameplate2, env.world.friends.nameplate2 = true, true
     env.world.guilds.nameplate2 = string.rep("g", 50) -- "<...>": 52 characters, 260 wide
     env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
-    local _, holder = env.label(plate)
-    assert.are.equal(0.6, holder.scale) -- 130 / 260 = 0.5, below the floor (Core.MIN_NAME_SCALE)
-    env.world.guilds.nameplate2 = string.rep("g", 30) -- 32 characters, 160 wide: 130 / 160
+    local label, holder = env.label(plate)
+    assert.are.equal("Cover Copperhead", label.text)
+    assert.are.equal(1, holder.scale) -- the guild line goes past the bar, never shrunk
+    plate.UnitFrame.name.text = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide
     env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
-    assert.are.equal(130 / 160, holder.scale)
+    assert.are.equal(string.rep("b", 20), label.text)
+    assert.are.equal(1, holder.scale)
+  end)
+
+  it("draws enemies' names at enemysize and enemynamegap, and nobody else's", function()
+    local env = load({ overrides = layout(), saved = { enemysize = 1.5, enemynamegap = 6 } })
+    local foe = newTreePlate("nameplate3")
+    enemy(env, foe, "nameplate3", "Kobold Vermin")
+    local label, holder = env.label(foe)
+    assert.are.equal("Kobold Vermin", label.text)
+    assert.are.equal(1.5, holder.scale)
+    -- 6 in the parent's units: 4 in our frame's (scale 1.5).
+    assert.are.same({ "BOTTOM", foe.UnitFrame.name, "BOTTOM", 0, 4 }, label.points[1])
+    -- A friendly NPC left to Blizzard's look keeps size 1 and no gap.
+    local npc = newTreePlate("nameplate4")
+    npc.UnitFrame.name.text = "Innkeeper"
+    env.world.plates.nameplate4 = npc
+    env.world.attackable.nameplate4 = false
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    local npcLabel, npcHolder = env.label(npc)
+    assert.are.equal(1, npcHolder.scale)
+    assert.are.same({ "BOTTOM", npc.UnitFrame.name, "BOTTOM", 0, 0 }, npcLabel.points[1])
+    -- Changed from the slash command: applied at once.
+    env.slash("enemysize 2")
+    assert.are.equal(2, holder.scale)
+    env.slash("enemynamegap 0")
+    assert.are.same({ "BOTTOM", foe.UnitFrame.name, "BOTTOM", 0, 0 }, label.points[1])
+    -- With the addon off, the plate is Blizzard's again.
+    env.slash("off")
+    assert.is_false(holder.shown)
+  end)
+
+  it("draws the name at the chosen text size, the gap kept in place", function()
+    local env = load({ overrides = layout(), saved = { textsize = 2, barsize = 1.5, namegap = 6 } })
+    local plate = newTreePlate("nameplate1")
+    plate.UnitFrame.name.text = string.rep("x", 24) -- 120 wide: 240 at textsize 2, in a 195 bar
+    env.world.plates.nameplate1 = plate
+    env.world.players.nameplate1, env.world.friends.nameplate1, env.world.party.nameplate1 = true, true, true
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local label, holder = env.label(plate)
+    assert.are.equal(2, holder.scale) -- wider than the bar, never shrunk
+    -- namegap stays 6 in the parent's units: 3 in our frame's.
+    assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 3 }, label.points[1])
+    -- The chevron sits on our name, never scaled with it.
+    assert.are.equal(label, env.chevron(plate).points[1][2])
   end)
 
   it("keeps the size when the bar's width or the text's cannot be read", function()

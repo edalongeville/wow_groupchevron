@@ -182,24 +182,40 @@ describe("GroupChevron Core", function()
       assert.are.equal(6, Core.NameOffset(6, 0, -2))
     end)
 
-    it("scales a name down to fit the health bar, never below MIN_NAME_SCALE nor above the size", function()
-      -- Fits at its size: the size.
-      assert.are.equal(1, Core.NameScale(100, 130, 1))
-      assert.are.equal(1.5, Core.NameScale(80, 130, 1.5))
-      assert.are.equal(1.3, Core.NameScale(100, 130, 1.3))
-      -- Too wide: exactly the bar's width.
-      assert.are.equal(0.65, Core.NameScale(200, 130, 1))
-      assert.are.equal(1.625, Core.NameScale(120, 195, 2))
-      -- Never below the floor: the name then overflows rather than turning unreadable.
-      assert.are.equal(Core.MIN_NAME_SCALE, Core.NameScale(500, 130, 1))
-      assert.are.equal(Core.MIN_NAME_SCALE, Core.NameScale(1000, 130, 3))
-      -- Unknown widths: the size unchanged; an invalid size counts as 1.
-      for _, bad in ipairs({ nil, 0, -5, 0 / 0, 1 / 0, "100", {} }) do
-        assert.are.equal(2, Core.NameScale(bad, 130, 2))
-        assert.are.equal(2, Core.NameScale(100, bad, 2))
+    it("splits a name on two lines at the space that balances them", function()
+      assert.are.equal("Jaina\nProudmoore", Core.SplitName("Jaina Proudmoore"))
+      assert.are.equal("Lord Marrowgar\nthe Great", Core.SplitName("Lord Marrowgar the Great"))
+      assert.are.equal("a\nb", Core.SplitName("a b"))
+      -- Nothing to cut: no inner space, spaces only at the ends, already several lines, not a string.
+      for _, bad in ipairs({ "Jaina", " Jaina", "Jaina ", "", "a\nb c", 5, {} }) do
+        assert.is_nil(Core.SplitName(bad))
       end
-      assert.are.equal(1, Core.NameScale(100, 130, 0))
-      assert.are.equal(0.65, Core.NameScale(200, 130, "x"))
+      assert.is_nil(Core.SplitName(nil))
+    end)
+
+    it("InitDB gives the enemies Blizzard's size and place by default, and repairs them", function()
+      local db = Core.InitDB(nil)
+      assert.are.equal(1, db.enemysize)
+      assert.are.equal(0, db.enemynamegap)
+      db = Core.InitDB({ enemysize = 2, enemynamegap = -7 })
+      assert.are.same({ 2, -7 }, { db.enemysize, db.enemynamegap })
+      db = Core.InitDB({ enemysize = 9, enemynamegap = 2.5 })
+      assert.are.same({ 1, 0 }, { db.enemysize, db.enemynamegap })
+      -- Their page's Reset puts back these two only.
+      db = Core.InitDB({ enemysize = 2, enemynamegap = -7, npcsize = 2 })
+      assert.is_true(Core.ResetPage(db, "enemies"))
+      assert.are.same({ 1, 0, 2 }, { db.enemysize, db.enemynamegap, db.npcsize })
+    end)
+
+    it("Enemy is true for a unit the player can attack, the addon on", function()
+      local on = { enabled = true }
+      assert.is_true(Core.Enemy({ attackable = true }, on))
+      assert.is_true(Core.Enemy({ attackable = true, player = true }, on))
+      assert.is_false(Core.Enemy({ attackable = false }, on))
+      assert.is_false(Core.Enemy({}, on))
+      assert.is_false(Core.Enemy({ attackable = true, self = true }, on))
+      assert.is_false(Core.Enemy({ attackable = true }, { enabled = false }))
+      assert.is_false(Core.Enemy(nil, on))
     end)
 
     it("InitDB defaults and repairs both gaps, keeping valid ones", function()
