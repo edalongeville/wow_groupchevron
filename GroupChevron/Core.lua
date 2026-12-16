@@ -239,6 +239,29 @@ function Core.NameOffset(lift, gap, size)
   return (lift + gap) / size
 end
 
+-- MIN_NAME_SCALE is the smallest scale NameScale shrinks a name to: a name still too wide at it
+-- is drawn wider than the health bar rather than unreadable (never cut).
+Core.MIN_NAME_SCALE = 0.6
+
+-- NameScale returns the scale of our name label's frame so its widest line fits the health bar:
+-- size (the chosen text size) when width x size fits in maxWidth, else maxWidth / width, never
+-- below MIN_NAME_SCALE (nor above size). width is the widest line at scale 1, maxWidth the health
+-- bar's width as drawn, both in the parent's units. A width or maxWidth that is not a positive
+-- finite number (unknown) gives size, unchanged; a size that is not one counts as 1.
+function Core.NameScale(width, maxWidth, size)
+  if not finite(size) or size <= 0 then
+    size = 1
+  end
+  if not finite(width) or width <= 0 or not finite(maxWidth) or maxWidth <= 0 then
+    return size
+  end
+  local fit = maxWidth / width
+  if fit >= size then
+    return size
+  end
+  return math.max(fit, math.min(size, Core.MIN_NAME_SCALE))
+end
+
 -- FONTS are the fonts offered for the addon's own name labels, in menu order: key (saved in
 -- db.font and used by /gchev font), label, and the name of a global font object of the client
 -- (nil for "default": Blizzard's own name font, as before). Font objects, not file paths, so

@@ -792,10 +792,29 @@ local function NameText(fs)
   return text
 end
 
+-- TextWidth returns the width of one of our own labels' text at scale 1, in its own units
+-- (GetUnboundedStringWidth, else GetStringWidth), or nil when it cannot be read (no such method,
+-- an error, a secret or non-positive value).
+local function TextWidth(l)
+  for _, method in ipairs({ "GetUnboundedStringWidth", "GetStringWidth" }) do
+    if type(Field(l, method)) == "function" then
+      local w = Method(l, method)
+      if type(w) == "number" and w > 0 then
+        return w
+      end
+    end
+  end
+  return nil
+end
+
 -- ShowFullName draws fs's text with our own FontString, in fs's font object (so the same
 -- alphabets) scaled by size (its frame's scale), in r, g, b, anchored on fs's bottom centre
--- and free to grow both ways, lifted by lift + gap (Core.NameOffset), and fades fs out. With a
--- level (Core.UnitLevel; compact plates only), the text is "<name> (<level>)"
+-- and free to grow both ways, lifted by lift + gap (Core.NameOffset), and fades fs out. With
+-- maxWidth (the health bar's width as drawn, in the parent's units; nil: unknown), the frame's
+-- scale is lowered so the widest line (the name, the subtitle) fits it (Core.NameScale): the
+-- name is never cut, and never wider than the bar unless it would go below
+-- Core.MIN_NAME_SCALE. With a level (Core.UnitLevel; compact plates only), the text is
+-- "<name> (<level>)"
 -- (Core.NameWithLevel); FollowBar may then drop the suffix while the health bar is shown, with
 -- a second FontString (rec.short, the name alone, created only for a level) drawn over the same
 -- spot. Here the suffix is always shown (rec.short at alpha 0). Blizzard's text itself is never
@@ -805,7 +824,7 @@ end
 -- or the other. It returns our FontString (the chevron's anchor) and the low copy's name (nil
 -- without low), or nil when the name stays Blizzard's (text or font unreadable, no CreateFrame,
 -- or fs not shown).
-local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subtitle, low)
+local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subtitle, low, maxWidth)
   local plain = NameText(fs)
   local text = plain
   if text and level then
@@ -850,28 +869,27 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
     Method(short, "SetJustifyH", "CENTER")
     rec.short = short
   end
-  -- textsize scales the frame, not the font: the font object (and its fallbacks) stays whole.
-  Method(rec.frame, "SetScale", size)
   local offset = Results(fs, "GetShadowOffset")
   local sc = Results(fs, "GetShadowColor")
-  for _, label in ipairs({ rec.text, rec.short }) do
+  -- dress gives a label of ours Blizzard's font (or the chosen one), shadow and our colour.
+  local function dress(l)
     if fontObject then
-      label:SetFontObject(fontObject)
+      l:SetFontObject(fontObject)
     else
-      label:SetFont(base[1], base[2], base[3])
+      l:SetFont(base[1], base[2], base[3])
     end
     -- Same shadow as Blizzard's name (the outline comes with the font flags).
     if offset and type(offset[1]) == "number" and type(offset[2]) == "number" then
-      Method(label, "SetShadowOffset", offset[1], offset[2])
+      Method(l, "SetShadowOffset", offset[1], offset[2])
       if sc and type(sc[1]) == "number" and type(sc[2]) == "number" and type(sc[3]) == "number" then
-        Method(label, "SetShadowColor", sc[1], sc[2], sc[3], type(sc[4]) == "number" and sc[4] or 1)
+        Method(l, "SetShadowColor", sc[1], sc[2], sc[3], type(sc[4]) == "number" and sc[4] or 1)
       end
     end
-    label:SetTextColor(r, g, b, 1)
-    label:ClearAllPoints()
-    -- lift (buffs) and gap (namegap / othernamegap) are in the parent's units; our frame is
-    -- scaled by size.
-    label:SetPoint("BOTTOM", fs, "BOTTOM", 0, Core.NameOffset(lift, gap, size))
+    l:SetTextColor(r, g, b, 1)
+    l:ClearAllPoints()
+  end
+  for _, l in ipairs({ rec.text, rec.short }) do
+    dress(l)
   end
   local label = rec.text
   label:SetText(text)
@@ -890,44 +908,43 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
       Method(rec.sub, "SetWordWrap", false)
       Method(rec.sub, "SetJustifyH", "CENTER")
     end
-    local sub = rec.sub
-    if fontObject then
-      sub:SetFontObject(fontObject)
-    else
-      sub:SetFont(base[1], base[2], base[3])
+    dress(rec.sub)
+    rec.sub:SetText(subtitle)
+  end
+  -- The frame's scale: textsize, lowered so the widest line fits the health bar (the font object
+  -- and its fallbacks stay whole: never a SetFont size). Widths are read from our own labels
+  -- (Blizzard's regions cannot be measured), at scale 1 in their own units.
+  local width = TextWidth(label)
+  if subtitle then
+    local w = TextWidth(rec.sub)
+    if w and (not width or w > width) then
+      width = w
     end
-    sub:SetTextColor(r, g, b, 1)
-    sub:SetText(subtitle)
-    sub:ClearAllPoints()
-    sub:SetPoint("BOTTOM", fs, "BOTTOM", 0, Core.NameOffset(lift, gap, size))
+  end
+  local scale = Core.NameScale(width, maxWidth, size)
+  rec.width, rec.maxWidth, rec.scale = width, maxWidth, scale
+  Method(rec.frame, "SetScale", scale)
+  -- lift (buffs) and gap (namegap / othernamegap) are in the parent's units; our frame is scaled.
+  local y = Core.NameOffset(lift, gap, scale)
+  if subtitle then
+    local sub = rec.sub
+    sub:SetPoint("BOTTOM", fs, "BOTTOM", 0, y)
     for _, l in ipairs({ rec.text, rec.short }) do
-      l:ClearAllPoints()
       l:SetPoint("BOTTOM", sub, "TOP", 0, SUBTITLE_GAP)
     end
     Method(sub, "SetAlpha", 1)
     sub:Show()
-  elseif rec.sub then
-    rec.sub:Hide()
+  else
+    for _, l in ipairs({ rec.text, rec.short }) do
+      l:SetPoint("BOTTOM", fs, "BOTTOM", 0, y)
+    end
+    if rec.sub then
+      rec.sub:Hide()
+    end
   end
   -- The low copy (compact friendly NPCs): same font, shadow, colour and text, at the bar's place.
   local lowLabel
   if low then
-    local function dress(l)
-      if fontObject then
-        l:SetFontObject(fontObject)
-      else
-        l:SetFont(base[1], base[2], base[3])
-      end
-      if offset and type(offset[1]) == "number" and type(offset[2]) == "number" then
-        Method(l, "SetShadowOffset", offset[1], offset[2])
-        if sc and type(sc[1]) == "number" and type(sc[2]) == "number" and type(sc[3]) == "number" then
-          Method(l, "SetShadowColor", sc[1], sc[2], sc[3], type(sc[4]) == "number" and sc[4] or 1)
-        end
-      end
-      l:SetTextColor(r, g, b, 1)
-      l:ClearAllPoints()
-      Method(l, "SetAlpha", 0)
-    end
     for _, key in ipairs({ "lowtext", "lowsub" }) do
       if not rec[key] then
         rec[key] = rec.frame:CreateFontString(nil, "OVERLAY")
@@ -937,11 +954,12 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
     end
     lowLabel = rec.lowtext
     dress(lowLabel)
+    Method(lowLabel, "SetAlpha", 0)
     lowLabel:SetText(text)
-    local y = Core.NameOffset(lift, gap, size)
     if subtitle then
       local lowsub = rec.lowsub
       dress(lowsub)
+      Method(lowsub, "SetAlpha", 0)
       lowsub:SetText(subtitle)
       lowsub:SetPoint("BOTTOM", low, "BOTTOM", 0, y)
       lowLabel:SetPoint("BOTTOM", lowsub, "TOP", 0, SUBTITLE_GAP)
@@ -1044,6 +1062,19 @@ local function ContentWidth()
     return nil
   end
   return width - 2 * inset
+end
+
+-- BarWidth returns the width of a health bar drawn f times Blizzard's size (ContentWidth x f;
+-- f nil: 1), the widest a name may be (ShowFullName), or nil when it cannot be known.
+local function BarWidth(f)
+  local width = ContentWidth()
+  if type(width) ~= "number" or width <= 0 then
+    return nil
+  end
+  if type(f) ~= "number" or f <= 0 then
+    f = 1
+  end
+  return width * f
 end
 
 -- LayBar anchors bar on uf's cast bar container like Blizzard does, widened for factor f with
@@ -1196,6 +1227,7 @@ local function MemberStyle()
   return {
     kind = "member", r = r, g = g, b = b, chevron = true, size = Factor("textsize"), scales = true,
     gap = Gap("namegap"), outlinesize = Factor("memberoutlinesize"), chevsize = "chevsize",
+    barfactor = Factor("barsize"),
   }
 end
 
@@ -1208,6 +1240,7 @@ local function FriendStyle(compact, level)
     outlinesize = Factor("friendoutlinesize"), chevsize = "friendchevsize",
     size = Factor("friendsize"),
     bar = not compact and OtherFactor("otherbarsize") or nil,
+    barfactor = OtherFactor("otherbarsize"),
     scales = false,
     level = level,
     gap = Gap("othernamegap"),
@@ -1223,6 +1256,7 @@ local function GuildStyle(compact, level)
     chevron = Flag("guildchevron"), outlinesize = Factor("guildoutlinesize"), chevsize = "guildchevsize",
     size = Factor("guildsize"),
     bar = not compact and OtherFactor("otherbarsize") or nil,
+    barfactor = OtherFactor("otherbarsize"),
     scales = false,
     level = level,
     gap = Gap("othernamegap"),
@@ -1238,6 +1272,7 @@ local function ClassStyle(c, compact, level)
     chevron = false,
     size = OtherFactor("othersize"),
     bar = not compact and OtherFactor("otherbarsize") or nil,
+    barfactor = OtherFactor("otherbarsize"),
     scales = false,
     level = level,
     gap = Gap("othernamegap"),
@@ -1340,7 +1375,7 @@ local function Mark(plate, uf, style)
     local low = style.low and BarPart(uf) or nil
     local shown
     shown, lowAnchor = ShowFullName(plate, uf, fs, style.size, r, g, b, lift, style.gap, style.level,
-      style.subtitle, low)
+      style.subtitle, low, BarWidth(style.barfactor))
     anchor = shown or fs
   elseif fs then
     -- Blizzard's colour cannot be read: Blizzard's name stays as it is.
@@ -1696,7 +1731,8 @@ local function Compact(plate, uf, unit, level, bar, subtitle)
   if fs and not marked then
     local c = ReadColor(fs)
     if c then
-      ShowFullName(plate, uf, fs, Factor("othersize"), c[1], c[2], c[3], 0, Gap("othernamegap"), level, subtitle)
+      ShowFullName(plate, uf, fs, Factor("othersize"), c[1], c[2], c[3], 0, Gap("othernamegap"), level, subtitle,
+        nil, BarWidth(bar or Factor("otherbarsize")))
     else
       HideFullName(plate)
     end
@@ -1794,37 +1830,42 @@ local function Level(unit, info)
   return Core.UnitLevel(unitAPI, unit)
 end
 
--- ShowOtherName draws the name of an unmarked full plate (Blizzard's colour, at size) with our
--- own FontString so it can be sized and moved; the rest of the plate stays Blizzard's. No level:
--- the full plate's health bar shows Blizzard's. Without a readable colour, Blizzard's name stays
--- as it is (size 1).
-local function ShowOtherName(uf, size, subtitle)
+-- ShowOtherName draws the name of an unmarked full plate (Blizzard's colour, at size, gap above
+-- Blizzard's place) with our own FontString, so every plate has the same font and a name that is
+-- never cut (fitted to the health bar drawn barfactor times Blizzard's size); the rest of the plate
+-- stays Blizzard's. No level: the full plate's health bar shows Blizzard's. Without a readable
+-- colour, Blizzard's name stays as it is (size 1).
+local function ShowOtherName(uf, size, gap, subtitle, barfactor)
   local fs = FindName(uf)
   local c = fs and ReadColor(fs)
   if c then
-    ShowFullName(uf, uf, fs, size, c[1], c[2], c[3], 0, Gap("othernamegap"), nil, subtitle)
+    ShowFullName(uf, uf, fs, size, c[1], c[2], c[3], 0, gap, nil, subtitle, nil, BarWidth(barfactor))
   else
     HideFullName(uf)
   end
 end
 
--- DefaultFullPlate sizes the unmarked full plate of another friendly player (compact off, or
--- the target with compact on; Core.OtherSizes): our name at othersize and othernamegap (drawn
--- only when the size is not 1 or the gap is not 0, else Blizzard's name stays; never with the
--- level, which Blizzard's health bar shows), the health bar at
--- otherbarsize. Any other plate (enemies, NPCs, unknown) gets its original scales back, so a
--- pooled UnitFrame never keeps a friendly's bar size. subtitle (the player's "<guild>") is drawn
--- below the name, which then is always ours.
+-- DefaultFullPlate draws every unmarked full plate's name with our own FontString (ShowOtherName):
+-- enemies, neutral and friendly NPCs left to Blizzard's look, enemy players, and other friendly
+-- players (compact off, or the target with compact on). Other friendly players (Core.OtherSizes)
+-- get their name at othersize and othernamegap and the health bar at otherbarsize, never the level
+-- (Blizzard's health bar shows it); every other plate gets its name at size 1 where Blizzard puts
+-- it, and its original scales back, so a pooled UnitFrame never keeps a friendly's bar size.
+-- subtitle (a friendly player's "<guild>") is drawn below the name; the other plates get none, as
+-- Blizzard's. With the addon off, the plate is Blizzard's, name included.
 local function DefaultFullPlate(uf, info, subtitle)
-  if not Core.OtherSizes(info, ModeSettings()) then
+  if not Enabled() then
     RestoreScales(uf)
+    HideFullName(uf)
     return
   end
-  local size = OtherFactor("othersize")
-  if size ~= Core.DEFAULT_FACTOR or Gap("othernamegap") ~= Core.NO_GAP or subtitle then
-    ShowOtherName(uf, size, subtitle)
+  if not Core.OtherSizes(info, ModeSettings()) then
+    RestoreScales(uf)
+    ShowOtherName(uf, Core.DEFAULT_FACTOR, Core.NO_GAP, nil, Core.DEFAULT_FACTOR)
+    return
   end
   local bar = OtherFactor("otherbarsize")
+  ShowOtherName(uf, OtherFactor("othersize"), Gap("othernamegap"), subtitle, bar)
   if bar ~= Core.DEFAULT_FACTOR then
     ScaleBar(uf, uf, BarPart(uf), bar)
   else
@@ -3605,8 +3646,9 @@ local function SlashDebug(arg)
     local rec = labels[uf]
     Print(string.format("debug: scales: plate %s; UnitFrame %s; Blizzard name %s, %s", ScaleText(plate),
       ScaleText(uf), ScaleText(fs), FontText(fs)))
-    Print(string.format("debug: scales: our name frame %s, %s", ScaleText(rec and rec.frame),
-      FontText(rec and rec.text)))
+    -- The name's fit (ShowFullName): its widest line at scale 1 and the health bar's width.
+    Print(string.format("debug: scales: our name frame %s, %s, width %s in a bar of %s", ScaleText(rec and rec.frame),
+      FontText(rec and rec.text), ValueText(rec and rec.width), ValueText(rec and rec.maxWidth)))
   end
   -- /gchev debug all: the same lines for every visible plate the addon marked (not only the
   -- target: some changes only show on plates that are not targeted), with the mark's kind, the

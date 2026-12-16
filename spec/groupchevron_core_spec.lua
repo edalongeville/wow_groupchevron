@@ -182,6 +182,26 @@ describe("GroupChevron Core", function()
       assert.are.equal(6, Core.NameOffset(6, 0, -2))
     end)
 
+    it("scales a name down to fit the health bar, never below MIN_NAME_SCALE nor above the size", function()
+      -- Fits at its size: the size.
+      assert.are.equal(1, Core.NameScale(100, 130, 1))
+      assert.are.equal(1.5, Core.NameScale(80, 130, 1.5))
+      assert.are.equal(1.3, Core.NameScale(100, 130, 1.3))
+      -- Too wide: exactly the bar's width.
+      assert.are.equal(0.65, Core.NameScale(200, 130, 1))
+      assert.are.equal(1.625, Core.NameScale(120, 195, 2))
+      -- Never below the floor: the name then overflows rather than turning unreadable.
+      assert.are.equal(Core.MIN_NAME_SCALE, Core.NameScale(500, 130, 1))
+      assert.are.equal(Core.MIN_NAME_SCALE, Core.NameScale(1000, 130, 3))
+      -- Unknown widths: the size unchanged; an invalid size counts as 1.
+      for _, bad in ipairs({ nil, 0, -5, 0 / 0, 1 / 0, "100", {} }) do
+        assert.are.equal(2, Core.NameScale(bad, 130, 2))
+        assert.are.equal(2, Core.NameScale(100, bad, 2))
+      end
+      assert.are.equal(1, Core.NameScale(100, 130, 0))
+      assert.are.equal(0.65, Core.NameScale(200, 130, "x"))
+    end)
+
     it("InitDB defaults and repairs both gaps, keeping valid ones", function()
       local db = Core.InitDB(nil)
       assert.are.equal(5, db.namegap)
