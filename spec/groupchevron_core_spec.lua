@@ -182,17 +182,6 @@ describe("GroupChevron Core", function()
       assert.are.equal(6, Core.NameOffset(6, 0, -2))
     end)
 
-    it("splits a name on two lines at the space that balances them", function()
-      assert.are.equal("Jaina\nProudmoore", Core.SplitName("Jaina Proudmoore"))
-      assert.are.equal("Lord Marrowgar\nthe Great", Core.SplitName("Lord Marrowgar the Great"))
-      assert.are.equal("a\nb", Core.SplitName("a b"))
-      -- Nothing to cut: no inner space, spaces only at the ends, already several lines, not a string.
-      for _, bad in ipairs({ "Jaina", " Jaina", "Jaina ", "", "a\nb c", 5, {} }) do
-        assert.is_nil(Core.SplitName(bad))
-      end
-      assert.is_nil(Core.SplitName(nil))
-    end)
-
     it("InitDB gives the enemies Blizzard's size and place by default, and repairs them", function()
       local db = Core.InitDB(nil)
       assert.are.equal(1, db.enemysize)

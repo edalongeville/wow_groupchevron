@@ -1178,95 +1178,6 @@ describe("GroupChevron", function()
         end
       end)
 
-      it("puts a compact name without a level on two lines only while the bar is shown", function()
-        local s = {}
-        textWidth = function(t)
-          local widest = 0
-          for line in (t .. "\n"):gmatch("(.-)\n") do
-            widest = math.max(widest, #line)
-          end
-          return 10 * widest
-        end
-        local env, plate = setup(s, {
-          NamePlateDriverFrame = {
-            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
-            GetNamePlateWidth = function() return 154 end,
-          },
-          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
-          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
-        })
-        local _, holder = env.label(plate)
-        local function shown()
-          local out = {}
-          for _, l in ipairs(holder.labels) do
-            local a = l.alpha
-            if secrets[a] ~= nil then
-              a = secrets[a]
-            end
-            assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
-            if a == 1 and l.shown ~= false and l.text and l.text ~= "" then
-              out[#out + 1] = l.text
-            end
-          end
-          table.sort(out)
-          return out
-        end
-        -- No level: hurt, the bar is shown: two lines.
-        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
-        -- Full health, the bar hidden: one line.
-        env.world.health.nameplate2 = { 100, 100 }
-        env.fire("UNIT_HEALTH", "nameplate2")
-        assert.are.same({ "Farbatosz Marokbar" }, shown())
-        env.world.health.nameplate2 = { 40, 100 }
-        env.fire("UNIT_HEALTH", "nameplate2")
-        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
-        textWidth = nil
-        assert.is_false(printedContains(env, "error in"))
-      end)
-
-      it("puts a compact NPC's name on two lines above the bar only, one line in its place", function()
-        local s = {}
-        textWidth = function(t)
-          local widest = 0
-          for line in (t .. "\n"):gmatch("(.-)\n") do
-            widest = math.max(widest, #line)
-          end
-          return 10 * widest
-        end
-        local env, plate = setup(s, {
-          NamePlateDriverFrame = {
-            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
-            GetNamePlateWidth = function() return 154 end,
-          },
-          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
-          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
-        })
-        env.slash("npccompact on")
-        env.world.players.nameplate2 = false
-        env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
-        local uf = plate.UnitFrame
-        local high, holder = env.label(plate)
-        local low, top
-        for _, l in ipairs(holder.labels) do
-          if l.points[1] and l.points[1][2] == uf.HealthBarsContainer then
-            low = l
-          elseif l.points[1] and l.points[1][2] == high then
-            top = l
-          end
-        end
-        assert.is_truthy(low)
-        assert.is_truthy(top)
-        -- Above the shown bar: two lines; in the hidden bar's place: one line.
-        assert.are.equal("Farbatosz", top.text)
-        assert.are.equal("Marokbar", high.text:match("^(%S+)"))
-        assert.are.equal("Farbatosz Marokbar", low.text:match("^(%S+ %S+)"))
-        for _, l in ipairs(holder.labels) do
-          assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
-        end
-        textWidth = nil
-        assert.is_false(printedContains(env, "error in"))
-      end)
-
       it("swaps a compact NPC's two name copies with the curves' alphas, never reading them", function()
         local s = {}
         local env, plate = setup(s)
@@ -1303,57 +1214,6 @@ describe("GroupChevron", function()
         env.fire("UNIT_HEALTH", "nameplate2")
         assert.are.equal(0, uf.HealthBarsContainer.alpha)
         assert.are.same({ 0, 1 }, { num(high.alpha), num(low.alpha) })
-        assert.is_false(printedContains(env, "error in"))
-      end)
-
-      it("puts a compact name on two lines only while the bar is shown, never a \"\\n\"", function()
-        local s = {}
-        -- Every character 10 wide: "Farbatosz Marokbar (19)" is too wide for the 130 bar.
-        textWidth = function(t)
-          local widest = 0
-          for line in (t .. "\n"):gmatch("(.-)\n") do
-            widest = math.max(widest, #line)
-          end
-          return 10 * widest
-        end
-        local env, plate = setup(s, {
-          NamePlateDriverFrame = {
-            GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
-            GetNamePlateWidth = function() return 154 end,
-          },
-          NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
-          NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
-        })
-        env.world.levels.nameplate2 = 19
-        env.fire("UNIT_LEVEL", "nameplate2")
-        local _, holder = env.label(plate)
-        -- shown lists the texts of our labels drawn at alpha 1 (the numbers behind the secrets).
-        local function shown()
-          local out = {}
-          for _, l in ipairs(holder.labels) do
-            local a = l.alpha
-            if secrets[a] ~= nil then
-              a = secrets[a]
-            end
-            assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
-            if a == 1 and l.shown ~= false and l.text and l.text ~= "" then
-              out[#out + 1] = l.text
-            end
-          end
-          table.sort(out)
-          return out
-        end
-        -- Hurt: the bar is shown, the name alone on two lines.
-        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
-        -- Full health: the bar is hidden, no bar to fit: the name with its level on one line.
-        env.world.health.nameplate2 = { 100, 100 }
-        env.fire("UNIT_HEALTH", "nameplate2")
-        assert.are.same({ "Farbatosz Marokbar (19)" }, shown())
-        -- Hurt again: two lines again.
-        env.world.health.nameplate2 = { 40, 100 }
-        env.fire("UNIT_HEALTH", "nameplate2")
-        assert.are.same({ "Farbatosz", "Marokbar" }, shown())
-        textWidth = nil
         assert.is_false(printedContains(env, "error in"))
       end)
 
@@ -5752,61 +5612,24 @@ describe("GroupChevron every plate's name", function()
     assert.is_true(printedContains(env, "width 500 in a bar of 130"))
   end)
 
-  it("puts a too wide name on two lines at its inner space, never shrunk", function()
-    local env = load({ overrides = layout() })
-    local plate = newTreePlate("nameplate3")
-    local long = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide: too wide
-    enemy(env, plate, "nameplate3", long)
-    local label, holder = env.label(plate)
-    -- Each line its own FontString (never a "\n" in one: the client would cut it with "..."):
-    -- the name's label draws the second line, a label on its top the first.
-    assert.are.equal(string.rep("b", 20), label.text)
-    local top
-    for _, l in ipairs(holder.labels) do
-      if l.points[1] and l.points[1][2] == label then
-        top = l
-      end
-    end
-    assert.are.equal(string.rep("a", 20), top.text)
-    assert.are.same({ "BOTTOM", label, "TOP", 0, 0 }, top.points[1])
-    assert.are.equal(label.fontObject, top.fontObject)
-    assert.are.same(label.color, top.color)
-    assert.are.equal(1, top.alpha)
-    for _, l in ipairs(holder.labels) do
-      assert.is_nil(l.text and l.text:find("\n", 1, true))
-    end
-    assert.are.equal(1, holder.scale)
-    -- Still too wide in two lines: two lines, wider than the bar, at full size.
-    plate.UnitFrame.name.text = string.rep("a", 30) .. " " .. string.rep("b", 30)
-    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
-    assert.are.equal(string.rep("b", 30), label.text)
-    assert.are.equal(1, holder.scale)
-    -- A name that fits stays on one line, a long one without a space too.
-    plate.UnitFrame.name.text = "Kobold Vermin"
-    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
-    assert.are.equal("Kobold Vermin", label.text)
-    assert.is_false(top.shown) -- the top line goes with the second line
-    plate.UnitFrame.name.text = string.rep("x", 40)
-    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
-    assert.are.equal(string.rep("x", 40), label.text)
-    assert.are.equal(1, holder.scale)
-  end)
-
-  it("splits a name by its own width, whatever its guild line", function()
+  it("keeps a too wide name on one line, never shrunk, its guild line too", function()
     local env = load({ overrides = layout(), saved = { compact = false, othersize = 1 } })
     local plate = newTreePlate("nameplate2")
-    plate.UnitFrame.name.text = "Cover Copperhead" -- 80 wide: fits, one line
+    local long = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide: wider than the bar
+    plate.UnitFrame.name.text = long
     env.world.plates.nameplate2 = plate
     env.world.players.nameplate2, env.world.friends.nameplate2 = true, true
     env.world.guilds.nameplate2 = string.rep("g", 50) -- "<...>": 52 characters, 260 wide
     env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
     local label, holder = env.label(plate)
-    assert.are.equal("Cover Copperhead", label.text)
-    assert.are.equal(1, holder.scale) -- the guild line goes past the bar, never shrunk
-    plate.UnitFrame.name.text = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide
-    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
-    assert.are.equal(string.rep("b", 20), label.text)
+    assert.are.equal(long, label.text) -- one line, whole
     assert.are.equal(1, holder.scale)
+    for _, l in ipairs(holder.labels) do
+      assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
+      if l ~= label and l.text == string.rep("b", 20) then
+        error("a second line was drawn")
+      end
+    end
   end)
 
   it("draws enemies' names at enemysize and enemynamegap, and nobody else's", function()

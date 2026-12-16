@@ -807,80 +807,20 @@ local function TextWidth(l)
   return nil
 end
 
--- Lines groups the helpers of names on two lines (one local: the main chunk is near Lua 5.1's
--- limit of 200 locals). Lines.tops: one of our name labels -> the FontString drawing the first
--- line of a name on two lines (Core.SplitName), anchored on the label's top; the label draws the
--- second line. A single FontString is never given a "\n": the client then draws only the first
--- line, cut with "...".
-local Lines = { tops = setmetatable({}, { __mode = "k" }) }
-
--- SplitLines returns the two lines of a name on two lines ("a\nb": "a", "b"), or nil and text.
-function Lines.SplitLines(text)
-  local i = type(text) == "string" and text:find("\n", 1, true)
-  if i then
-    return text:sub(1, i - 1), text:sub(i + 1)
-  end
-  return nil, text
-end
-
--- SetNameText puts text on our name label l, its first line on l's top line (Lines.tops[l]) when the
--- name is on two lines; the top line is emptied and hidden otherwise.
-function Lines.SetNameText(l, text)
-  local first, rest = Lines.SplitLines(text)
-  l:SetText(rest)
-  local top = Lines.tops[l]
-  if top then
-    if first then
-      top:SetText(first)
-      top:Show()
-    else
-      top:SetText("")
-      top:Hide()
-    end
-  end
-end
-
--- SetNameAlpha gives l and its top line (if any) the alpha a.
-function Lines.SetNameAlpha(l, a)
-  Method(l, "SetAlpha", a)
-  if Lines.tops[l] then
-    Method(Lines.tops[l], "SetAlpha", a)
-  end
-end
-
--- NameWidth returns the width at scale 1 of text drawn by l (TextWidth; the widest of its two
--- lines for a name on two lines, l given each line in turn), or nil when it cannot be read. It
--- leaves l's text changed: set it again afterwards.
-function Lines.NameWidth(l, text)
-  local first, rest = Lines.SplitLines(text)
-  l:SetText(rest)
-  local w = TextWidth(l)
-  if first then
-    l:SetText(first)
-    local w1 = TextWidth(l)
-    if not w or not w1 then
-      return nil
-    end
-    w = math.max(w, w1)
-  end
-  return w
-end
-
 -- ShowFullName draws fs's text with our own FontString, in fs's font object (so the same
 -- alphabets) scaled by size (its frame's scale), in r, g, b, anchored on fs's bottom centre and
 -- free to grow both ways, lifted by lift + gap (Core.NameOffset), and fades fs out. The name is
--- never cut and never shrunk: with maxWidth (the health bar's width as drawn, in the parent's
--- units; nil: unknown), a name wider than the bar goes on two lines (Core.SplitName) when that
--- makes it narrower, and may still be wider than the bar. With a level (Core.UnitLevel; compact
--- plates only), the text is "<name> (<level>)" (Core.NameWithLevel); FollowBar may then drop the
--- suffix while the health bar is shown, with a second FontString (rec.short, the name alone,
--- created only for a level) drawn over the same spot. Here the suffix is always shown (rec.short
--- at alpha 0). Blizzard's text itself is never changed. With low (a region: the health bar of a
--- compact friendly NPC plate), a second copy of the name and subtitle (rec.lowtext, rec.lowsub) is
--- drawn with its bottom on low's bottom (+ lift + gap), where the faded health bar is, at alpha 0:
--- FollowBar then shows one copy or the other. It returns our FontString (the chevron's anchor) and
--- the low copy's name (nil without low), or nil when the name stays Blizzard's (text or font
--- unreadable, no CreateFrame, or fs not shown).
+-- never cut, never shrunk and always on one line: it may be wider than the health bar (maxWidth,
+-- its width as drawn in the parent's units, nil when unknown, only kept for /gchev debug). With a
+-- level (Core.UnitLevel; compact plates only), the text is "<name> (<level>)"
+-- (Core.NameWithLevel); FollowBar may then drop the suffix while the health bar is shown, with a
+-- second FontString (rec.short, the name alone, created only for a level) drawn over the same
+-- spot. Here the suffix is always shown (rec.short at alpha 0). Blizzard's text itself is never
+-- changed. With low (a region: the health bar of a compact friendly NPC plate), a second copy of
+-- the name and subtitle (rec.lowtext, rec.lowsub) is drawn with its bottom on low's bottom (+ lift
+-- + gap), where the faded health bar is, at alpha 0: FollowBar then shows one copy or the other.
+-- It returns our FontString (the chevron's anchor) and the low copy's name (nil without low), or
+-- nil when the name stays Blizzard's (text or font unreadable, no CreateFrame, or fs not shown).
 local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subtitle, low, maxWidth)
   local plain = NameText(fs)
   local text = plain
@@ -948,8 +888,6 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
   for _, l in ipairs({ rec.text, rec.short }) do
     dress(l)
   end
-  local label = rec.text
-  local hasLevel = text ~= plain
   -- A second line below the name (a friendly NPC's "<subtitle>", a player's "<guild>"), where
   -- Blizzard's name was, with our name moved on top of it; nil: none, the name where it was.
   if subtitle then
@@ -961,63 +899,19 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
     dress(rec.sub)
     rec.sub:SetText(subtitle)
   end
+  local label = rec.text
+  label:SetText(text)
+  Method(label, "SetAlpha", 1)
+  if rec.short then
+    rec.short:SetText(plain)
+    Method(rec.short, "SetAlpha", 0)
+  end
+  -- FollowBar's texts: the name with the level (nil without a level) and the name alone.
+  rec.full, rec.plain = text ~= plain and text or nil, plain
   -- The frame's scale is always the chosen size (never a SetFont size: the font object and its
-  -- fallbacks stay whole), never lowered to fit the bar. A name wider than the bar at that size
-  -- goes on two lines (cut at its inner space, Core.SplitName) when that makes it narrower.
-  -- Widths are read from our own labels (Blizzard's regions cannot be measured), at scale 1.
-  local width = Lines.NameWidth(label, text)
-  -- The name on one line, for the copies drawn while the health bar is hidden (no bar to fit).
-  local oneLine = text
-  if width and maxWidth and width * size > maxWidth then
-    local broken = Core.SplitName(plain)
-    if broken then
-      local brokenText = hasLevel and Core.NameWithLevel(broken, level) or broken
-      local w = Lines.NameWidth(label, brokenText)
-      if w and w < width then
-        text, plain, width = brokenText, broken, w
-      end
-    end
-  end
-  local twoLines = Lines.SplitLines(plain) ~= nil
-  -- A name on two lines needs the second copy (rec.short) even without a level: on a compact plate
-  -- FollowBar shows it (two lines) while the bar is shown, and rec.text (one line) while it is hidden.
-  if twoLines and not rec.short then
-    local short = rec.frame:CreateFontString(nil, "OVERLAY")
-    Method(short, "SetWordWrap", false)
-    Method(short, "SetJustifyH", "CENTER")
-    rec.short = short
-  end
-  if rec.short then
-    dress(rec.short)
-  end
-  -- topLine gives l (a copy of the name) its top line, dressed and anchored on l's top, when the
-  -- name is on two lines (created then only).
-  local function topLine(l)
-    if not twoLines or not l then
-      return
-    end
-    local top = Lines.tops[l]
-    if not top then
-      top = rec.frame:CreateFontString(nil, "OVERLAY")
-      Method(top, "SetWordWrap", false)
-      Method(top, "SetJustifyH", "CENTER")
-      Lines.tops[l] = top
-    end
-    dress(top)
-    top:SetPoint("BOTTOM", l, "TOP", 0, 0)
-  end
-  topLine(label)
-  topLine(rec.short)
-  Lines.SetNameText(label, text)
-  Lines.SetNameAlpha(label, 1)
-  if rec.short then
-    Lines.SetNameText(rec.short, plain)
-    Lines.SetNameAlpha(rec.short, 0)
-  end
-  -- FollowBar's texts: rec.full, the name compact plates show while the bar is hidden (with the
-  -- level, on one line: no bar to fit; nil when it would be the same as rec.plain), and rec.plain,
-  -- the one they show while the bar is shown (no level, on two lines when split).
-  rec.full, rec.plain = (hasLevel or twoLines) and oneLine or nil, plain
+  -- fallbacks stay whole), never lowered to fit the bar: the name stays on one line, past the bar
+  -- when wider. Its width (our own label at scale 1) is only kept for /gchev debug.
+  local width = TextWidth(label)
   local scale = (type(size) == "number" and size > 0) and size or 1
   rec.width, rec.maxWidth, rec.scale = width, maxWidth, scale
   Method(rec.frame, "SetScale", scale)
@@ -1051,9 +945,8 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
     end
     lowLabel = rec.lowtext
     dress(lowLabel)
-    -- The low copy is shown while the bar is hidden: no bar to fit, so the name on one line.
-    Lines.SetNameText(lowLabel, oneLine)
-    Lines.SetNameAlpha(lowLabel, 0)
+    Method(lowLabel, "SetAlpha", 0)
+    lowLabel:SetText(text)
     if subtitle then
       local lowsub = rec.lowsub
       dress(lowsub)
@@ -1072,12 +965,9 @@ local function ShowFullName(plate, uf, fs, size, r, g, b, lift, gap, level, subt
     rec.low = nil
     for _, key in ipairs({ "lowtext", "lowsub" }) do
       if rec[key] then
-        Lines.SetNameAlpha(rec[key], 0)
+        Method(rec[key], "SetAlpha", 0)
         rec[key]:Hide()
       end
-    end
-    if rec.lowtext and Lines.tops[rec.lowtext] then
-      Lines.tops[rec.lowtext]:Hide()
     end
   end
   rec.name = fs
@@ -1624,18 +1514,17 @@ end
 -- gets the bar's alpha and the low copy FullHealthAlpha. In doubt (an alpha that cannot be
 -- applied) the name stays above the bar, as before 0.24.0. NPCs always keep "(level)" (keepLevel).
 --
--- Other compact plates: the "(level)" after the name and the name's split (Core.LevelSuffix;
--- nothing to do when ShowFullName drew neither): Blizzard's bar shows the level beside it, so
--- the suffix goes while the bar is shown and comes back at full health; a name too wide for the
--- bar is on two lines while the bar is shown, on one line while it is hidden (rec.full). With
--- the curve, rec.full gets FullHealthAlpha and the name alone (rec.short) the bar's alpha; if either cannot be
+-- Other compact plates: the "(level)" after the name (Core.LevelSuffix; nothing to do when
+-- ShowFullName drew no level there): Blizzard's bar shows the level beside it, so the suffix goes
+-- while the bar is shown and comes back at full health. With the curve, the name with the level
+-- gets FullHealthAlpha and the name alone (rec.short) the bar's alpha; if either cannot be
 -- applied, the suffix stays (name with the level at 1, the name alone at 0). Without the curve,
 -- the text is chosen from hurt. Only our own FontStrings are touched, never Blizzard's name.
 local function FollowBar(plate, unit, curve, alpha, barDriven, hurt)
   local rec = labels[plate]
   local mode = Core.LevelSuffix(curve and true or false, barDriven, hurt)
   if rec and rec.low and rec.lowtext then
-    local high, low = { rec.text, Lines.tops[rec.text] }, { rec.lowtext, Lines.tops[rec.lowtext] }
+    local high, low = { rec.text }, { rec.lowtext }
     if rec.sub then
       high[#high + 1] = rec.sub
     end
@@ -1682,17 +1571,15 @@ local function FollowBar(plate, unit, curve, alpha, barDriven, hurt)
   end
   if mode == "curve" then
     local ok, full = FullHealthAlpha(unit)
-    Lines.SetNameText(rec.text, rec.full)
-    if ok and DriveAlpha(rec.text, full) and DriveAlpha(rec.short, alpha)
-      and (not Lines.tops[rec.text] or DriveAlpha(Lines.tops[rec.text], full))
-      and (not Lines.tops[rec.short] or DriveAlpha(Lines.tops[rec.short], alpha)) then
+    rec.text:SetText(rec.full)
+    if ok and DriveAlpha(rec.text, full) and DriveAlpha(rec.short, alpha) then
       return
     end
     mode = "show"
   end
-  Lines.SetNameText(rec.text, mode == "hide" and rec.plain or rec.full)
-  Lines.SetNameAlpha(rec.text, 1)
-  Lines.SetNameAlpha(rec.short, 0)
+  rec.text:SetText(mode == "hide" and rec.plain or rec.full)
+  Method(rec.text, "SetAlpha", 1)
+  Method(rec.short, "SetAlpha", 0)
 end
 
 -- HealthBarParts returns UnitFrame's health bar parts (HealthBarsContainer, healthBar), the
@@ -3768,19 +3655,13 @@ local function SlashDebug(arg)
     -- The name's fit (ShowFullName): its widest line at scale 1 and the health bar's width.
     Print(string.format("debug: scales: our name frame %s, %s, width %s in a bar of %s", ScaleText(rec and rec.frame),
       FontText(rec and rec.text), ValueText(rec and rec.width), ValueText(rec and rec.maxWidth)))
-    -- Which line is the widest: the name as drawn (two lines once split), the subtitle.
+    -- The name and the subtitle as drawn, each with its width.
     if rec then
       local function LineText(l)
         if type(l) ~= "table" or Method(l, "IsShown") == false then
           return "none"
         end
-        local out = string.format("%q (width %s)", tostring(Method(l, "GetText")), ValueText(TextWidth(l)))
-        local top = Lines.tops[l]
-        if top and Method(top, "IsShown") ~= false then
-          out = string.format("%q (width %s) over %s", tostring(Method(top, "GetText")),
-            ValueText(TextWidth(top)), out)
-        end
-        return out
+        return string.format("%q (width %s)", tostring(Method(l, "GetText")), ValueText(TextWidth(l)))
       end
       Print(string.format("debug: name lines: name %s, subtitle %s", LineText(rec.text), LineText(rec.sub)))
     end

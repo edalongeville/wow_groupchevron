@@ -243,30 +243,6 @@ function Core.NameOffset(lift, gap, size)
   return (lift + gap) / size
 end
 
--- SplitName returns name on two lines ("First\nLast"), cut at the space that leaves the two
--- halves closest in length (the first one when two are as close), or nil when it cannot be cut
--- (not a non-empty string, no inner space, already several lines). Spaces at either end are not
--- cut points.
-function Core.SplitName(name)
-  if type(name) ~= "string" or name:find("[\r\n]") then
-    return nil
-  end
-  local best, bestDiff
-  local len = #name
-  for i = 2, len - 1 do
-    if name:sub(i, i) == " " and name:sub(i - 1, i - 1) ~= " " and name:sub(i + 1, i + 1) ~= " " then
-      local diff = math.abs((i - 1) - (len - i))
-      if not bestDiff or diff < bestDiff then
-        best, bestDiff = i, diff
-      end
-    end
-  end
-  if not best then
-    return nil
-  end
-  return name:sub(1, best - 1) .. "\n" .. name:sub(best + 1)
-end
-
 -- FONTS are the fonts offered for the addon's own name labels, in menu order: key (saved in
 -- db.font and used by /gchev font), label, and the name of a global font object of the client
 -- (nil for "default": Blizzard's own name font, as before). Font objects, not file paths, so
