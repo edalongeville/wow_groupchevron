@@ -5445,7 +5445,7 @@ local function run(seed, variant)
       if not bliz and not ours then
         return string.format("step %d: %s (%s) uf#%d has no visible name", step, token, kind, uf.id)
       end
-      -- Every plate's name is ours since 0.27.0 (enemies included): never two names at once, and
+      -- Every plate's name is ours since 0.26.0 (enemies included): never two names at once, and
       -- ours always shows this plate's name, not the one of the unit the UnitFrame showed before.
       if bliz and ours then
         return string.format("step %d: %s (%s) uf#%d shows both names", step, token, kind, uf.id)

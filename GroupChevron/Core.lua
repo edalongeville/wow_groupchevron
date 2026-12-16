@@ -173,7 +173,7 @@ end
 -- quest, "partyquestnamegap" for the hostiles tied to a party member's quest. 0 is the layout
 -- without a gap (NO_GAP); the default of every kind is DEFAULT_GAP, but npcnamegap's is
 -- DEFAULT_NPC_GAP (0.24.0: the name sits in the faded health bar's place, and the plate is placed
--- well above the model), and enemynamegap's (enemies not tied to a quest, 0.28.0) NO_GAP: their
+-- well above the model), and enemynamegap's (enemies not tied to a quest, 0.26.0) NO_GAP: their
 -- name starts where Blizzard puts it.
 Core.MIN_GAP = -40
 Core.MAX_GAP = 40
