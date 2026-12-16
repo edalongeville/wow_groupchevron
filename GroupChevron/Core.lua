@@ -173,19 +173,23 @@ end
 -- quest, "partyquestnamegap" for the hostiles tied to a party member's quest. 0 is the layout
 -- without a gap (NO_GAP); the default of every kind is DEFAULT_GAP, but npcnamegap's is
 -- DEFAULT_NPC_GAP (0.24.0: the name sits in the faded health bar's place, and the plate is placed
--- well above the model).
+-- well above the model), and enemynamegap's (enemies not tied to a quest, 0.26.0) NO_GAP: their
+-- name starts where Blizzard puts it.
 Core.MIN_GAP = -40
 Core.MAX_GAP = 40
 Core.NO_GAP = 0
 Core.DEFAULT_GAP = 5
 Core.DEFAULT_NPC_GAP = -20
 Core.GAP_KINDS = { namegap = true, othernamegap = true, hostilenamegap = true, npcnamegap = true,
-  partyquestnamegap = true }
+  partyquestnamegap = true, enemynamegap = true }
 
 -- DefaultGap is the default of a gap kind.
 function Core.DefaultGap(kind)
   if kind == "npcnamegap" then
     return Core.DEFAULT_NPC_GAP
+  end
+  if kind == "enemynamegap" then
+    return Core.NO_GAP
   end
   return Core.DEFAULT_GAP
 end
@@ -326,6 +330,8 @@ Core.Locales = {
     page_players = "Friendly players",
     page_quests = "Quest mobs",
     page_npcs = "NPCs",
+    page_enemies = "Enemies",
+    enemies = "Enemies (hostile and neutral units you can attack)",
     choose_section = "Choose a section on the left.",
   },
   frFR = {
@@ -360,6 +366,8 @@ Core.Locales = {
     page_players = "Joueurs amicaux",
     page_quests = "Monstres de quête",
     page_npcs = "PNJ",
+    page_enemies = "Ennemis",
+    enemies = "Ennemis (unités hostiles et neutres attaquables)",
     choose_section = "Choisissez une section à gauche.",
   },
   deDE = {
@@ -394,6 +402,8 @@ Core.Locales = {
     page_players = "Freundliche Spieler",
     page_quests = "Quest-Gegner",
     page_npcs = "NSCs",
+    page_enemies = "Feinde",
+    enemies = "Feinde (angreifbare feindliche und neutrale Einheiten)",
     choose_section = "Wähle links einen Bereich.",
   },
   esES = {
@@ -428,6 +438,8 @@ Core.Locales = {
     page_players = "Jugadores amistosos",
     page_quests = "Enemigos de misión",
     page_npcs = "PNJ",
+    page_enemies = "Enemigos",
+    enemies = "Enemigos (unidades hostiles y neutrales atacables)",
     choose_section = "Elige una sección a la izquierda.",
   },
   itIT = {
@@ -462,6 +474,8 @@ Core.Locales = {
     page_players = "Giocatori amichevoli",
     page_quests = "Nemici delle missioni",
     page_npcs = "PNG",
+    page_enemies = "Nemici",
+    enemies = "Nemici (unità ostili e neutrali attaccabili)",
     choose_section = "Scegli una sezione a sinistra.",
   },
   ptBR = {
@@ -496,6 +510,8 @@ Core.Locales = {
     page_players = "Jogadores amistosos",
     page_quests = "Inimigos de missão",
     page_npcs = "PNJs",
+    page_enemies = "Inimigos",
+    enemies = "Inimigos (unidades hostis e neutras atacáveis)",
     choose_section = "Escolha uma seção à esquerda.",
   },
   ruRU = {
@@ -530,6 +546,8 @@ Core.Locales = {
     page_players = "Дружественные игроки",
     page_quests = "Цели заданий",
     page_npcs = "НИП",
+    page_enemies = "Враги",
+    enemies = "Враги (враждебные и нейтральные цели, которых можно атаковать)",
     choose_section = "Выберите раздел слева.",
   },
   koKR = {
@@ -564,6 +582,8 @@ Core.Locales = {
     page_players = "우호적 플레이어",
     page_quests = "퀘스트 몹",
     page_npcs = "NPC",
+    page_enemies = "적",
+    enemies = "적 (공격할 수 있는 적대 및 중립 대상)",
     choose_section = "왼쪽에서 항목을 선택하세요.",
   },
   zhCN = {
@@ -598,6 +618,8 @@ Core.Locales = {
     page_players = "友方玩家",
     page_quests = "任务怪物",
     page_npcs = "NPC",
+    page_enemies = "敌人",
+    enemies = "敌人（可攻击的敌对和中立单位）",
     choose_section = "请在左侧选择一个分类。",
   },
   zhTW = {
@@ -632,6 +654,8 @@ Core.Locales = {
     page_players = "友方玩家",
     page_quests = "任務怪物",
     page_npcs = "NPC",
+    page_enemies = "敵人",
+    enemies = "敵人（可攻擊的敵對和中立單位）",
     choose_section = "請在左側選擇一個分類。",
   },
 }
@@ -673,12 +697,13 @@ function Core.InitDB(db)
   for _, key in ipairs({ "chevsize", "textsize", "othersize", "barsize", "buffsize", "otherbarsize",
     "hostilechevsize", "hostilesize", "friendchevsize", "guildchevsize", "memberoutlinesize",
     "friendoutlinesize", "guildoutlinesize", "hostileoutlinesize", "npciconsize", "npcsize", "friendsize",
-    "guildsize", "partyquestchevsize", "partyquestsize", "partyquestoutlinesize", "npciconalpha" }) do
+    "guildsize", "partyquestchevsize", "partyquestsize", "partyquestoutlinesize", "npciconalpha", "enemysize" }) do
     if not Core.ValidFactor(db[key], key) then
       db[key] = Core.DefaultFactor(key)
     end
   end
-  for _, key in ipairs({ "namegap", "othernamegap", "hostilenamegap", "npcnamegap", "partyquestnamegap" }) do
+  for _, key in ipairs({ "namegap", "othernamegap", "hostilenamegap", "npcnamegap", "partyquestnamegap",
+    "enemynamegap" }) do
     if not Core.ValidGap(db[key]) then
       db[key] = Core.DefaultGap(key)
     end
@@ -744,6 +769,7 @@ Core.PAGE_KEYS = {
   quests = { "hostilecolor", "hostilechevsize", "hostilesize", "hostileoutlinesize", "hostilenamegap",
     "partyquestcolor", "partyquestchevsize", "partyquestsize", "partyquestoutlinesize", "partyquestnamegap" },
   npcs = { "npcicons", "npccompact", "npcsize", "npciconsize", "npcnamegap", "npciconalpha" },
+  enemies = { "enemysize", "enemynamegap" },
 }
 
 -- ResetPage puts the settings of the options page page (a key of PAGE_KEYS) back to their
@@ -1836,6 +1862,17 @@ function Core.QuestHostile(info, settings)
     return false
   end
   return info.attackable == true and info.self ~= true and info.quest == true
+end
+
+-- Enemy is true when the plate of the unit described by info (see UnitInfo) is a unit the player
+-- can attack (hostile or neutral, NPC or player), not the player, and the addon is on: its name
+-- takes enemysize and enemynamegap. Quest hostiles are marked before this applies (their own
+-- sizes). Only exact boolean answers count.
+function Core.Enemy(info, settings)
+  if type(info) ~= "table" or type(settings) ~= "table" or settings.enabled ~= true then
+    return false
+  end
+  return info.attackable == true and info.self ~= true
 end
 
 -- FriendlyNPC is true when info (see UnitInfo) is known to be a friendly NPC: not a player,

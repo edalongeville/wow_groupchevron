@@ -10,6 +10,9 @@ local textureMissing = false
 -- the specs of the single chevron still test it; the specs of the generic icon turn it off.
 local genericMissing = true
 local BLUE = { 0, 0.5, 1, 1 }
+-- textWidth, when set, gives the width of a text drawn by one of our labels at scale 1
+-- (GetStringWidth); unset, the width reads 0 (unknown), so the name keeps its size.
+local textWidth
 
 local function newFontString(color, text)
   local fs = { color = { color[1], color[2], color[3], color[4] }, text = text or "Farbatosz Marokbar" }
@@ -69,6 +72,7 @@ local function newLabel(parent)
   function l:SetFontObject(o) self.fontObject, self.font = o, nil end
   function l:SetText(t) self.text = t end
   function l:SetTextColor(r, g, b, a) self.color = { r, g, b, a or 1 } end
+  function l:GetStringWidth() return textWidth and self.text and textWidth(self.text) or 0 end
   return l
 end
 
@@ -385,6 +389,29 @@ local function load(opts)
 end
 
 -- vcount counts the "V" textures of a chevron frame (not their black outlines).
+-- unmarked checks a plate the addon draws as Blizzard does (no mark): our name, in Blizzard's
+-- colour (Blizzard's name keeps it, faded under ours), with Blizzard's text, and no chevron.
+local function unmarked(env, plate)
+  local uf = plate.UnitFrame
+  local label, holder = env.label(plate)
+  assert.is_true(holder.shown)
+  assert.are.equal(uf.name.text, label.text)
+  assert.are.same(uf.name.color, label.color)
+  assert.are.equal(0, uf.name:GetAlpha())
+  local ch = env.chevron(plate)
+  assert.is_true(ch == nil or ch.shown == false)
+end
+
+-- asBlizzard checks a plate with nothing of ours on it (the addon off, a name we cannot read):
+-- Blizzard's name visible, our name and chevron hidden or never made.
+local function asBlizzard(env, plate)
+  local label, holder = env.label(plate)
+  assert.is_true(label == nil or holder.shown == false)
+  local ch = env.chevron(plate)
+  assert.is_true(ch == nil or ch.shown == false)
+  assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
+end
+
 local function vcount(frame)
   local n = 0
   for _, t in ipairs(frame.textures) do
@@ -487,8 +514,15 @@ describe("GroupChevron", function()
     assert.are.equal(member.UnitFrame.name, label.points[1][2])
     assert.are.equal(0, member.UnitFrame.name.alpha)
     assert.are.equal(label, ch.points[1][2]) -- anchored to our name
-    assert.is_nil(env.label(stranger))
-    assert.is_nil(stranger.UnitFrame.name.alpha)
+    -- Everyone else: our own name too (same font everywhere, never cut), in Blizzard's colour, at
+    -- Blizzard's size, without a chevron; Blizzard's name keeps its colour (faded under ours).
+    local slabel, sholder = env.label(stranger)
+    assert.is_true(sholder.shown)
+    assert.are.equal("Farbatosz Marokbar", slabel.text)
+    assert.are.same(BLUE, slabel.color)
+    assert.are.equal(NAMEPLATE_FONT, slabel.fontObject)
+    assert.are.equal(1, sholder.scale)
+    assert.are.equal(0, stranger.UnitFrame.name.alpha)
     assert.are.same(BLUE, stranger.UnitFrame.name.color)
     assert.is_nil(stranger.UnitFrame.name.vertex)
     assert.is_nil(env.chevron(stranger))
@@ -726,11 +760,15 @@ describe("GroupChevron", function()
     env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
     assert.are.equal("Renamed", label.text)
 
-    -- Leaves the group (not a friend: default plate): our name hidden, Blizzard's back.
+    -- Leaves the group (not a friend: default plate): still our name, now in Blizzard's colour
+    -- (given back to Blizzard's name too), without the chevron.
     env.world.party.nameplate1 = nil
     env.fire("GROUP_ROSTER_UPDATE")
-    assert.is_false(holder.shown)
-    assert.are.equal(1, plate.UnitFrame.name.alpha)
+    assert.is_true(holder.shown)
+    assert.are.same(BLUE, label.color)
+    assert.are.same(BLUE, plate.UnitFrame.name.color)
+    assert.are.equal(0, plate.UnitFrame.name.alpha)
+    assert.is_false(env.chevron(plate).shown)
 
     -- A name we cannot read stays Blizzard's: no fading, chevron on Blizzard's name.
     plate.UnitFrame.name.GetText = function() error("secret") end
@@ -1250,11 +1288,13 @@ describe("GroupChevron", function()
         assert.are.same({ 1, 0, 0 }, alphas(plate))
         assert.are.same({ NAME .. " (19)" }, visible())
 
-        -- Targeted: the full plate, Blizzard's name and level; level off: never a suffix.
+        -- Targeted: the full plate, our name without the level (Blizzard's bar shows it); level
+        -- off: never a suffix.
         env.world.target = "nameplate2"
         env.fire("PLAYER_TARGET_CHANGED")
-        assert.is_false(holder.shown)
-        assert.are.equal(1, plate.UnitFrame.name.alpha)
+        assert.is_true(holder.shown)
+        assert.are.same({ NAME }, visible())
+        assert.are.equal(0, plate.UnitFrame.name.alpha)
         env.world.target = nil
         env.fire("PLAYER_TARGET_CHANGED")
         env.slash("level off")
@@ -1589,8 +1629,12 @@ describe("GroupChevron", function()
         env.world.players.nameplate3 = true
         env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
         env.hooks.CompactUnitFrame_UpdateName(uf)
-        assert.are.equal(1, uf.name.alpha)
-        assert.is_false(holder.shown)
+        -- Its own name, ours (every plate's name is), in Blizzard's colour, and the plate whole again.
+        local label = env.label(plateB)
+        assert.is_true(holder.shown)
+        assert.are.equal(uf.name.text, label.text)
+        assert.are.same(uf.name.color, label.color)
+        assert.are.equal(0, uf.name.alpha)
         assert.are.same({ 1, 1, 1 }, alphas(plateB))
       end)
 
@@ -1648,7 +1692,11 @@ describe("GroupChevron", function()
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
       plateB.UnitFrame, uf.parent, uf.unit = uf, plateB, "nameplate3"
       env.hooks.OnNamePlateAdded(env.NamePlateDriverFrame, "nameplate3")
-      assert.are.equal(1, uf.name.alpha)
+      -- The enemy's own name (ours, in Blizzard's colour) over Blizzard's, the plate whole again.
+      local label, holder = env.label(plateB)
+      assert.is_true(holder.shown)
+      assert.are.equal(uf.name.text, label.text)
+      assert.are.equal(0, uf.name.alpha)
       assert.are.same({ 1, 1, 1 }, alphas(plateB))
     end)
 
@@ -1670,6 +1718,8 @@ describe("GroupChevron", function()
     it("gives an enemy target its name back even when nothing records the fade", function()
       local env = load()
       local plate = newTreePlate("nameplate3")
+      -- A name we cannot read (secret): Blizzard's must show, since ours cannot be drawn.
+      plate.UnitFrame.name.GetText = function() error("secret") end
       env.world.plates.nameplate3 = plate
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
       -- Blizzard's name at alpha 0 with no record of ours (a fade from an earlier unit whose
@@ -1715,14 +1765,22 @@ describe("GroupChevron", function()
       uf.parent, uf.unit = enemy, "nameplate3"
       env.world.plates.nameplate3 = enemy
       env.hooks.OnNamePlateAdded(env.NamePlateDriverFrame, "nameplate3")
-      assert.are.equal(1, fs.alpha)
-      local _, holder = env.label(enemy)
+      -- The enemy's name is ours (Blizzard's faded under it) ...
+      local label, holder = env.label(enemy)
+      assert.is_true(holder.shown)
+      assert.are.equal(fs.text, label.text)
+      assert.are.equal(0, fs.alpha)
+      -- ... and Blizzard's comes back whole when ours cannot be drawn.
+      fs.GetText = function() error("secret") end
+      env.hooks.CompactUnitFrame_UpdateName(uf)
       assert.is_false(holder.shown)
+      assert.are.equal(1, fs.alpha)
     end)
 
     it("lists the plates without a visible name with /gchev names, changing nothing", function()
       local env = load({ overrides = driver() })
       local enemy, mate = newTreePlate("nameplate3"), newTreePlate("nameplate2")
+      enemy.UnitFrame.name.GetText = function() error("secret") end -- not ours: Blizzard's name stays
       env.world.plates.nameplate3 = enemy
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
       friend(env, mate)
@@ -2324,12 +2382,16 @@ describe("GroupChevron", function()
       assert.are.same({ 1, 1, 1 }, alphas(plate))
     end)
 
-    it("keeps Blizzard's name on a full plate at the default othersize, level on", function()
+    it("draws a full plate's name at the default othersize, level on, without the level", function()
       local env = load({ saved = { compact = false } })
       local plate = newTreePlate("nameplate2")
       friendly(env, plate, 19)
-      assert.is_nil(shown(env, plate))
-      assert.is_nil(env.label(plate))
+      assert.are.equal(NAME, shown(env, plate))
+      local label, holder = env.label(plate)
+      assert.are.same(BLUE, label.color)
+      assert.are.equal(1, holder.scale)
+      assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 0 }, label.points[1])
+      assert.is_nil(plate.UnitFrame.HealthBarsContainer.scale)
     end)
 
     it("sizes a targeted friendly's full plate with othersize and otherbarsize (compact on)", function()
@@ -2369,11 +2431,13 @@ describe("GroupChevron", function()
       assert.are.equal(1, uf.HealthBarsContainer.scale)
       assert.is_nil(shown(env, plate))
 
-      -- The same UnitFrame now showing an enemy: nothing of the friendly's sizes stays.
+      -- The same UnitFrame now showing an enemy: nothing of the friendly's sizes stays (its name
+      -- is ours, at Blizzard's size).
       env.world.friends.nameplate2 = false
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
       assert.are.equal(1, uf.HealthBarsContainer.scale)
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
+      assert.are.equal(1, holder.scale)
     end)
 
     it("gives a targeted enemy's plate back its scale when its UnitFrame showed a friendly", function()
@@ -2386,29 +2450,33 @@ describe("GroupChevron", function()
       env.world.friends.nameplate2 = false
       env.hooks.CompactUnitFrame_UpdateName(uf)
       assert.are.equal(1, uf.HealthBarsContainer.scale)
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
+      assert.are.equal(1, select(2, env.label(plate)).scale)
     end)
 
-    it("keeps Blizzard's name on a full plate without the level at the default othersize", function()
+    it("draws a full plate's name without the level at the default othersize", function()
       local env = load({ saved = { compact = false, showlevel = false } })
       local plate = newTreePlate("nameplate2")
       friendly(env, plate, 19)
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
       assert.is_nil(plate.UnitFrame.HealthBarsContainer.scale)
     end)
 
-    it("draws a plain full plate's name to move it by othernamegap, and gives Blizzard's back at 0", function()
+    it("moves a plain full plate's name by othernamegap, back to Blizzard's place at 0", function()
       local env = load({ saved = { compact = false, showlevel = false, namegap = 9 } })
       local plate = newTreePlate("nameplate2")
       friendly(env, plate, 19)
-      assert.is_nil(shown(env, plate)) -- namegap is for members only
+      assert.are.equal(NAME, shown(env, plate))
+      -- namegap is for members only.
+      assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 0 }, env.label(plate).points[1])
       env.slash("othernamegap 5")
       assert.are.equal(NAME, shown(env, plate))
       assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 5 }, env.label(plate).points[1])
       local _, holder = env.label(plate)
       assert.are.equal(1, holder.scale)
       env.slash("othernamegap 0")
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
+      assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 0 }, env.label(plate).points[1])
       assert.is_nil(plate.UnitFrame.HealthBarsContainer.scale)
     end)
 
@@ -2417,11 +2485,11 @@ describe("GroupChevron", function()
       local plate = newTreePlate("nameplate2")
       friendly(env, plate, 19)
       assert.are.equal(NAME .. " (19)", shown(env, plate))
-      -- The target's full plate: Blizzard's bar shows the level, Blizzard's name stays.
+      -- The target's full plate: Blizzard's bar shows the level, so our name goes without it.
       env.world.target = "nameplate2"
       env.fire("PLAYER_TARGET_CHANGED")
       assert.are.same({ 1, 1, 1 }, alphas(plate))
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
 
       -- A friend: the friend colour, compact or as the target, the chevron above our name; the
       -- level only on the compact plate.
@@ -2459,14 +2527,13 @@ describe("GroupChevron", function()
       env.world.plates.nameplate3 = enemy
       env.world.players.nameplate3, env.world.levels.nameplate3 = true, 19
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
-      assert.is_nil(shown(env, enemy))
-      assert.is_nil(env.label(enemy))
+      assert.are.equal(NAME, shown(env, enemy))
 
       local npc = newTreePlate("nameplate4")
       env.world.plates.nameplate4 = npc
       env.world.friends.nameplate4, env.world.levels.nameplate4 = true, 19
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
-      assert.is_nil(env.label(npc))
+      assert.are.equal(NAME, shown(env, npc))
     end)
 
     it("shows the name alone when UnitLevel is missing, fails or returns a secret value", function()
@@ -2486,7 +2553,7 @@ describe("GroupChevron", function()
         local full = newTreePlate("nameplate2")
         env.slash("compact off")
         friendly(env, full, 19)
-        assert.is_nil(shown(env, full), name)
+        assert.are.equal(NAME, shown(env, full), name)
         assert.is_false(printedContains(env, "error in"), name)
       end
     end)
@@ -2505,9 +2572,9 @@ describe("GroupChevron", function()
       assert.is_true(printedContains(env, "level off"))
       assert.are.equal(NAME, shown(env, plate))
       env.slash("compact off")
-      assert.is_nil(shown(env, plate))
+      assert.are.equal(NAME, shown(env, plate))
       env.slash("level on")
-      assert.is_nil(shown(env, plate)) -- full plate: never the level
+      assert.are.equal(NAME, shown(env, plate)) -- full plate: never the level
       env.slash("compact on")
       assert.are.equal(NAME .. " (19)", shown(env, plate))
       env.slash("")
@@ -2716,6 +2783,20 @@ describe("GroupChevron", function()
       assert.is_true(ch == nil or ch.shown == false)
     end
 
+    -- looksPlain checks a plate left to Blizzard's look: our name in Blizzard's colour (color, a
+    -- { r, g, b, a } table; default BLUE), Blizzard's name keeping it under ours, no chevron.
+    local function looksPlain(env, plate, color)
+      color = color or BLUE
+      local uf = plate.UnitFrame
+      local label, holder = env.label(plate)
+      assert.is_true(holder.shown)
+      assert.are.same(color, label.color)
+      assert.are.same(color, uf.name.color)
+      assert.are.equal(0, uf.name.alpha)
+      local ch = env.chevron(plate)
+      assert.is_true(ch == nil or ch.shown == false)
+    end
+
     -- looksBlizzard checks Blizzard's name is back: its colour and alpha, our name hidden.
     local function looksBlizzard(env, plate)
       local uf = plate.UnitFrame
@@ -2854,19 +2935,16 @@ describe("GroupChevron", function()
       looksClass(env, warlock, "#FF00FF")
       local pirate = newTreePlate("nameplate3")
       friendly(env, pirate, "nameplate3", "PIRATE")
-      assert.are.same(BLUE, pirate.UnitFrame.name.color)
-      assert.is_nil(env.label(pirate))
+      looksPlain(env, pirate)
       local none = newTreePlate("nameplate4")
       friendly(env, none, "nameplate4", nil)
-      assert.are.same(BLUE, none.UnitFrame.name.color)
-      assert.is_nil(env.label(none))
+      looksPlain(env, none)
       -- An enemy player is never coloured.
       local enemy = newTreePlate("nameplate5")
       env.world.plates.nameplate5, env.world.players.nameplate5 = enemy, true
       env.world.classes.nameplate5 = "MAGE"
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
-      assert.are.same(BLUE, enemy.UnitFrame.name.color)
-      assert.is_nil(env.label(enemy))
+      looksPlain(env, enemy)
     end)
 
     it("keeps Blizzard's colour when the class APIs are missing or fail", function()
@@ -2879,8 +2957,7 @@ describe("GroupChevron", function()
         local env = load({ saved = { classcolor = true, compact = false }, overrides = overrides })
         local plate = newTreePlate("nameplate2")
         friendly(env, plate, "nameplate2", "MAGE")
-        assert.are.same(BLUE, plate.UnitFrame.name.color)
-        assert.is_nil(env.label(plate))
+        looksPlain(env, plate)
         assert.is_false(printedContains(env, "error in"))
       end
       -- Without C_ClassColor, RAID_CLASS_COLORS answers.
@@ -2902,12 +2979,11 @@ describe("GroupChevron", function()
       looksClass(env, plate, "#00FFFF")
       env.fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
       looksBlizzard(env, plate)
-      -- Reused for an enemy: Blizzard's new colour stays, nothing of ours.
+      -- Reused for an enemy: Blizzard's new colour stays, on our name too.
       env.world.friends.nameplate2 = nil
       plate.UnitFrame.name:SetTextColor(1, 0, 0)
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
-      assert.are.same({ 1, 0, 0, 1 }, plate.UnitFrame.name.color)
-      assert.are.equal(1, plate.UnitFrame.name.alpha)
+      looksPlain(env, plate, { 1, 0, 0, 1 })
     end)
 
     it("sets classcolor with /gchev, refusing invalid values", function()
@@ -3012,8 +3088,10 @@ describe("GroupChevron", function()
         env.world.players.nameplate2, env.world.friends.nameplate2 = true, true
         env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
         assert.is_nil(guildLine(env, plate))
-        -- Size 1, no gap, no guild: Blizzard's name stays.
-        assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
+        -- No guild: our name alone, where Blizzard's was.
+        local label = env.label(plate)
+        assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 0 }, label.points[1])
+        assert.are.equal(0, plate.UnitFrame.name:GetAlpha())
         assert.is_false(printedContains(env, "error in"))
       end
     end)
@@ -3076,10 +3154,8 @@ describe("GroupChevron", function()
       for _, fn in ipairs(env.world.timers) do
         fn()
       end
-      local label, holder = env.label(plate)
-      assert.is_true(label == nil or holder.shown == false)
-      local ch = env.chevron(plate)
-      assert.is_true(ch == nil or ch.shown == false)
+      unmarked(env, plate)
+      assert.are.equal("#0080FF", hex(plate.UnitFrame.name.color))
     end)
 
     it("does not read the tooltip outside a group, nor for units that cannot be attacked", function()
@@ -3089,8 +3165,7 @@ describe("GroupChevron", function()
       env.world.inGroup = false
       env.slash("off")
       env.slash("on")
-      local label, holder = env.label(plate)
-      assert.is_true(label == nil or holder.shown == false)
+      unmarked(env, plate)
       local calls = env.world.tooltipCalls
       env.world.inGroup = true
       env.world.attackable.nameplate2 = false
@@ -3105,8 +3180,7 @@ describe("GroupChevron", function()
         local env = load({ overrides = overrides })
         local plate = newTreePlate("nameplate2")
         partyHostile(env, plate)
-        local label, holder = env.label(plate)
-        assert.is_true(label == nil or holder.shown == false)
+        unmarked(env, plate)
         assert.is_false(printedContains(env, "error in"))
       end
     end)
@@ -3405,14 +3479,10 @@ describe("GroupChevron", function()
       assert.is_true(printedContains(env, "kill yes, loot no, party kill no, party loot no (tooltip)"))
     end)
 
-    -- untouched checks that nothing of ours is on the plate.
+    -- untouched checks that the plate is not marked: our name in Blizzard's colour, no chevron.
     local function untouched(env, plate)
-      local label, holder = env.label(plate)
-      assert.is_true(label == nil or holder.shown == false)
-      local ch = env.chevron(plate)
-      assert.is_true(ch == nil or ch.shown == false)
+      unmarked(env, plate)
       assert.are.equal("#0080FF", hex(plate.UnitFrame.name.color))
-      assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
     end
 
     it("puts a yellow name and a single chevron on a hostile unit tied to a quest", function()
@@ -3485,7 +3555,8 @@ describe("GroupChevron", function()
       local plate = newTreePlate("nameplate2")
       questHostile(env, plate)
       env.slash("off")
-      untouched(env, plate)
+      asBlizzard(env, plate)
+      assert.are.equal("#0080FF", hex(plate.UnitFrame.name.color))
       env.slash("on")
       assert.are.equal("#FFFF00", hex(env.label(plate).color))
     end)
@@ -3603,7 +3674,7 @@ describe("GroupChevron", function()
       assert.are.equal(40, env.GroupChevronDB.hostilenamegap)
     end)
 
-    it("keeps the look on name updates, and gives Blizzard's name and colour back when the quest ends", function()
+    it("keeps the look on name updates, and gives Blizzard's colour back when the quest ends", function()
       local env = load()
       local plate = newTreePlate("nameplate2")
       questHostile(env, plate)
@@ -3623,10 +3694,8 @@ describe("GroupChevron", function()
       assert.are.equal(1, #env.world.timers)
       assert.are.equal("#FFFF00", hex(env.label(plate).color)) -- not yet
       env.runTimers()
-      local _, holder = env.label(plate)
-      assert.is_false(holder.shown)
-      assert.is_false(env.chevron(plate).shown)
-      assert.are.equal(1, plate.UnitFrame.name.alpha)
+      -- Our name stays (every plate's is), in Blizzard's colour, without the chevron.
+      unmarked(env, plate)
       assert.are.equal("#0080FF", hex(plate.UnitFrame.name.color))
 
       -- A new quest ties it again.
@@ -4141,22 +4210,24 @@ describe("GroupChevron", function()
       assert.are.equal(0, #npc.calls)
     end)
 
-    it("leaves friendly NPCs alone with every option off, and sizes their names", function()
+    it("draws friendly NPCs as Blizzard does with every option off, and sizes their names", function()
       local env = load(npcClient({ subtitle = "Gryphon Master" }, { npcicons = false, npccompact = false }))
       local plate = newTreePlate("nameplate5")
       showNPC(env, plate)
       assert.is_nil(icon(env, plate))
-      assert.is_nil(env.label(plate))
+      -- Our name (like every plate's), in Blizzard's colour, at size 1, no subtitle, no level.
+      unmarked(env, plate)
+      local _, plain = env.label(plate)
+      assert.are.equal(1, plain.scale)
       assert.is_nil(plate.UnitFrame.HealthBarsContainer.alpha)
-      assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
       -- A text size other than 1 is enough: our name at that size, the rest of the plate Blizzard's.
       env.slash("npcsize 2")
       local _, holder = env.label(plate)
       assert.are.equal(2, holder.scale)
       assert.is_nil(plate.UnitFrame.HealthBarsContainer.alpha)
       env.slash("npcsize 1")
-      assert.is_false(holder.shown)
-      assert.are.equal(1, plate.UnitFrame.name:GetAlpha())
+      unmarked(env, plate)
+      assert.are.equal(1, holder.scale)
     end)
 
     it("follows the game's cursor icon when the plate is drawn again", function()
@@ -4202,7 +4273,10 @@ describe("GroupChevron", function()
       env.fire("NAME_PLATE_UNIT_ADDED", "nameplate5")
       assert.is_false(frame.shown)
       assert.are.equal(1, uf.HealthBarsContainer.alpha)
-      assert.are.equal(1, uf.name:GetAlpha())
+      unmarked(env, plate)
+      for _, l in ipairs(select(2, env.label(plate)).labels) do
+        assert.is_true(l.shown == false or l.text == nil or not l.text:find("Gryphon", 1, true))
+      end
       -- Back to the flight master, then the plate is removed.
       npc.subtitle = "Gryphon Master"
       env.world.friends.nameplate5, env.world.attackable.nameplate5 = true, false
@@ -4431,7 +4505,7 @@ describe("GroupChevron", function()
       assert.are.equal("GroupChevron", rec.name)
       assert.is_table(rec.category)
       -- Its pages are sub-categories, in this order.
-      assert.are.same({ "Main", "Friendly players", "Quest mobs", "NPCs" }, rec.subs)
+      assert.are.same({ "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }, rec.subs)
       env.slash("options")
       assert.are.same({ 42 }, rec.opened)
       env.slash("")
@@ -4540,7 +4614,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient()
       load({ overrides = overrides })
       local contents = {}
-      for _, name in ipairs({ "GroupChevron", "Main", "Friendly players", "Quest mobs", "NPCs" }) do
+      for _, name in ipairs({ "GroupChevron", "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }) do
         local content = page(rec, name)
         assert.is_table(content, name)
         assert.are_not.equal(rec.pages[name], content)
@@ -4598,7 +4672,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient({ noSubcategories = true })
       local env = load({ overrides = overrides })
       assert.are.equal("GroupChevron", rec.name)
-      for _, name in ipairs({ "Main", "Friendly players", "Quest mobs", "NPCs" }) do
+      for _, name in ipairs({ "Main", "Friendly players", "Quest mobs", "NPCs", "Enemies" }) do
         assert.is_table(rec.pages["GroupChevron - " .. name], name)
       end
       assert.is_false(printedContains(env, "error in"))
@@ -4651,7 +4725,7 @@ describe("GroupChevron", function()
       local overrides, rec = widgetClient()
       load({ overrides = overrides })
       local total = 0
-      for name, count in pairs({ ["Friendly players"] = 4, ["Quest mobs"] = 2, NPCs = 1 }) do
+      for name, count in pairs({ ["Friendly players"] = 4, ["Quest mobs"] = 2, NPCs = 1, Enemies = 1 }) do
         local content = page(rec, name)
         local boxes = {}
         for _, c in ipairs(rec.created) do
@@ -4675,7 +4749,7 @@ describe("GroupChevron", function()
         local last, reset = boxes[#boxes], resetButton(rec, name)
         assert.is_true(last.points[1][5] - last.h > reset.points[1][5], name)
       end
-      assert.are.equal(7, total)
+      assert.are.equal(8, total)
       assert.is_table(resetButton(rec, "Main"))
     end)
 
@@ -4691,7 +4765,7 @@ describe("GroupChevron", function()
         return decorate(f, kind, parent, template)
       end
       load({ overrides = overrides })
-      assert.are.equal(7, #seen)
+      assert.are.equal(8, #seen)
       assert.are.equal(1, seen[1].edgeSize)
       assert.is_not_nil(rec.created)
     end)
@@ -4855,7 +4929,14 @@ describe("GroupChevron", function()
       assert.are.equal(0.6, env.GroupChevronDB.npciconalpha)
       iconAlpha.scripts.OnValueChanged(iconAlpha, 0.05)
       assert.are.equal(0.6, env.GroupChevronDB.npciconalpha)
-      assert.is_nil(widget(rec, "Slider", 28))
+      -- Then, on the Enemies page, their text size (1..3) and name height (-40..40).
+      local enemyText, enemyGap = widget(rec, "Slider", 28), widget(rec, "Slider", 29)
+      assert.are.equal(page(rec, "Enemies"), enemyText.parent)
+      enemyText.scripts.OnValueChanged(enemyText, 1.5)
+      assert.are.equal(1.5, env.GroupChevronDB.enemysize)
+      enemyGap.scripts.OnValueChanged(enemyGap, -6)
+      assert.are.equal(-6, env.GroupChevronDB.enemynamegap)
+      assert.is_nil(widget(rec, "Slider", 30))
       assert.are.equal(2.25, env.GroupChevronDB.textsize)
 
       -- The panel shows the saved gaps when it opens.
@@ -5352,7 +5433,7 @@ local function run(seed, variant)
     end
     local ours = holder and holder.shown and label.text and label.text ~= ""
       and (holder.alpha == nil or holder.alpha ~= 0)
-    return bliz, ours
+    return bliz, ours, label
   end
   local function check(step)
     if w.combat then
@@ -5360,12 +5441,17 @@ local function run(seed, variant)
     end
     for token, kind in pairs(active) do
       local uf = plates[token].UnitFrame
-      local bliz, ours = visibleName(uf)
+      local bliz, ours, label = visibleName(uf)
       if not bliz and not ours then
         return string.format("step %d: %s (%s) uf#%d has no visible name", step, token, kind, uf.id)
       end
-      if (kind == "enemy" or kind == "enemyplayer") and not bliz then
-        return string.format("step %d: enemy %s uf#%d Blizzard name alpha 0", step, token, uf.id)
+      -- Every plate's name is ours since 0.26.0 (enemies included): never two names at once, and
+      -- ours always shows this plate's name, not the one of the unit the UnitFrame showed before.
+      if bliz and ours then
+        return string.format("step %d: %s (%s) uf#%d shows both names", step, token, kind, uf.id)
+      end
+      if ours and not label.text:find(uf.name.text, 1, true) then
+        return string.format("step %d: %s (%s) uf#%d shows the name %q", step, token, kind, uf.id, label.text)
       end
     end
     for _, uf in ipairs(variant.hooks and pool or {}) do
@@ -5452,6 +5538,182 @@ local function run(seed, variant)
   return nil
 end
 
+
+describe("GroupChevron every plate's name", function()
+  -- Blizzard's layout: content width 154 - 2 x 12 = 130 (the health bar at size 1).
+  local function layout()
+    return {
+      NamePlateDriverFrame = {
+        GetNamePlateScale = function(_, style) return { horizontal = 1, style = style } end,
+        GetNamePlateWidth = function() return 154 end,
+      },
+      NamePlateConstants = { STYLE_CVAR = "nameplateStyle" },
+      NamePlateSetupOptions = { insetWidth = 12, castBarToHealthBarSpacing = 2 },
+    }
+  end
+
+  -- Every character 5 wide at scale 1: "x" x 26 = 130, exactly the bar. The widest line counts.
+  before_each(function()
+    textWidth = function(t)
+      local widest = 0
+      for line in (t .. "\n"):gmatch("(.-)\n") do
+        widest = math.max(widest, #line)
+      end
+      return 5 * widest
+    end
+  end)
+  after_each(function()
+    textWidth = nil
+  end)
+
+  local function enemy(env, plate, unit, text)
+    plate.UnitFrame.name.text = text
+    env.world.plates[unit] = plate
+    env.world.attackable[unit] = true
+    env.fire("NAME_PLATE_UNIT_ADDED", unit)
+  end
+
+  it("draws an enemy's name with our own label, in Blizzard's colour, font and place", function()
+    local env = load({ overrides = layout() })
+    local plate = newTreePlate("nameplate3")
+    enemy(env, plate, "nameplate3", "Kobold Vermin")
+    unmarked(env, plate)
+    local label, holder = env.label(plate)
+    assert.are.equal("Kobold Vermin", label.text)
+    assert.are.equal(NAMEPLATE_FONT, label.fontObject)
+    assert.are.equal(1, holder.scale) -- 65 wide: fits at Blizzard's size
+    assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 0 }, label.points[1])
+    -- The rest of the plate is Blizzard's: nothing faded or scaled.
+    assert.is_nil(plate.UnitFrame.HealthBarsContainer.alpha)
+    assert.is_nil(plate.UnitFrame.HealthBarsContainer.scale)
+    assert.is_nil(plate.UnitFrame.AurasFrame.alpha)
+    assert.is_nil(plate.UnitFrame.castBar.alpha)
+    assert.is_nil(plate.UnitFrame.classificationIndicator.alpha)
+  end)
+
+  it("never shrinks a name too long for the health bar, nor cuts it", function()
+    local env = load({ overrides = layout() })
+    local plate = newTreePlate("nameplate3")
+    local long = string.rep("x", 40) -- 200 wide, no space to cut at: wider than the 130 bar
+    enemy(env, plate, "nameplate3", long)
+    local label, holder = env.label(plate)
+    assert.are.equal(long, label.text) -- whole, never "..."
+    assert.are.equal(1, holder.scale)
+    plate.UnitFrame.name.text = "Ogre"
+    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
+    assert.are.equal("Ogre", label.text)
+    assert.are.equal(1, holder.scale)
+    plate.UnitFrame.name.text = string.rep("x", 100)
+    env.hooks.CompactUnitFrame_UpdateName(plate.UnitFrame)
+    assert.are.equal(1, holder.scale)
+    -- /gchev debug on the target shows the name's width and the bar's.
+    env.world.plates.target = plate
+    env.slash("debug")
+    assert.is_true(printedContains(env, "width 500 in a bar of 130"))
+  end)
+
+  it("keeps a too wide name on one line, never shrunk, its guild line too", function()
+    local env = load({ overrides = layout(), saved = { compact = false, othersize = 1 } })
+    local plate = newTreePlate("nameplate2")
+    local long = string.rep("a", 20) .. " " .. string.rep("b", 20) -- 205 wide: wider than the bar
+    plate.UnitFrame.name.text = long
+    env.world.plates.nameplate2 = plate
+    env.world.players.nameplate2, env.world.friends.nameplate2 = true, true
+    env.world.guilds.nameplate2 = string.rep("g", 50) -- "<...>": 52 characters, 260 wide
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate2")
+    local label, holder = env.label(plate)
+    assert.are.equal(long, label.text) -- one line, whole
+    assert.are.equal(1, holder.scale)
+    for _, l in ipairs(holder.labels) do
+      assert.is_falsy(type(l.text) == "string" and l.text:find("\n", 1, true))
+      if l ~= label and l.text == string.rep("b", 20) then
+        error("a second line was drawn")
+      end
+    end
+  end)
+
+  it("draws enemies' names at enemysize and enemynamegap, and nobody else's", function()
+    local env = load({ overrides = layout(), saved = { enemysize = 1.5, enemynamegap = 6 } })
+    local foe = newTreePlate("nameplate3")
+    enemy(env, foe, "nameplate3", "Kobold Vermin")
+    local label, holder = env.label(foe)
+    assert.are.equal("Kobold Vermin", label.text)
+    assert.are.equal(1.5, holder.scale)
+    -- 6 in the parent's units: 4 in our frame's (scale 1.5).
+    assert.are.same({ "BOTTOM", foe.UnitFrame.name, "BOTTOM", 0, 4 }, label.points[1])
+    -- A friendly NPC left to Blizzard's look keeps size 1 and no gap.
+    local npc = newTreePlate("nameplate4")
+    npc.UnitFrame.name.text = "Innkeeper"
+    env.world.plates.nameplate4 = npc
+    env.world.attackable.nameplate4 = false
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    local npcLabel, npcHolder = env.label(npc)
+    assert.are.equal(1, npcHolder.scale)
+    assert.are.same({ "BOTTOM", npc.UnitFrame.name, "BOTTOM", 0, 0 }, npcLabel.points[1])
+    -- Changed from the slash command: applied at once.
+    env.slash("enemysize 2")
+    assert.are.equal(2, holder.scale)
+    env.slash("enemynamegap 0")
+    assert.are.same({ "BOTTOM", foe.UnitFrame.name, "BOTTOM", 0, 0 }, label.points[1])
+    -- With the addon off, the plate is Blizzard's again.
+    env.slash("off")
+    assert.is_false(holder.shown)
+  end)
+
+  it("draws the name at the chosen text size, the gap kept in place", function()
+    local env = load({ overrides = layout(), saved = { textsize = 2, barsize = 1.5, namegap = 6 } })
+    local plate = newTreePlate("nameplate1")
+    plate.UnitFrame.name.text = string.rep("x", 24) -- 120 wide: 240 at textsize 2, in a 195 bar
+    env.world.plates.nameplate1 = plate
+    env.world.players.nameplate1, env.world.friends.nameplate1, env.world.party.nameplate1 = true, true, true
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate1")
+    local label, holder = env.label(plate)
+    assert.are.equal(2, holder.scale) -- wider than the bar, never shrunk
+    -- namegap stays 6 in the parent's units: 3 in our frame's.
+    assert.are.same({ "BOTTOM", plate.UnitFrame.name, "BOTTOM", 0, 3 }, label.points[1])
+    -- The chevron sits on our name, never scaled with it.
+    assert.are.equal(label, env.chevron(plate).points[1][2])
+  end)
+
+  it("debugs a name whose width or bar width cannot be read, without an error", function()
+    -- No Blizzard layout (the bar's width is unknown) and the text's width unreadable (0, as
+    -- before the font is loaded): the name is still drawn at its size, and /gchev debug says nil.
+    textWidth = function() return 0 end
+    local env = load()
+    local plate = newTreePlate("nameplate3")
+    enemy(env, plate, "nameplate3", string.rep("x", 40))
+    assert.are.equal(1, select(2, env.label(plate)).scale)
+    env.world.plates.target = plate
+    env.slash("debug")
+    assert.is_true(printedContains(env, "width nil in a bar of nil"))
+    assert.is_false(printedContains(env, "error in"))
+  end)
+
+  it("gives every plate the chosen font", function()
+    local OUTLINE = { name = "outline" }
+    local overrides = layout()
+    overrides.SystemFont_Outline = OUTLINE
+    local env = load({ overrides = overrides })
+    local foe, npc = newTreePlate("nameplate3"), newTreePlate("nameplate4")
+    enemy(env, foe, "nameplate3", "Kobold Vermin")
+    env.world.plates.nameplate4, env.world.friends.nameplate4 = npc, true
+    env.fire("NAME_PLATE_UNIT_ADDED", "nameplate4")
+    env.slash("font outline")
+    assert.are.equal(OUTLINE, env.label(foe).fontObject)
+    assert.are.equal(OUTLINE, env.label(npc).fontObject)
+    assert.are.equal(NAMEPLATE_FONT, foe.UnitFrame.name.fontObject) -- Blizzard's name untouched
+  end)
+
+  it("gives Blizzard's name back with the addon off, and draws ours again when it comes back on", function()
+    local env = load({ overrides = layout() })
+    local plate = newTreePlate("nameplate3")
+    enemy(env, plate, "nameplate3", "Kobold Vermin")
+    env.slash("off")
+    asBlizzard(env, plate)
+    env.slash("on")
+    unmarked(env, plate)
+  end)
+end)
 
 describe("GroupChevron nameplate pooling model", function()
   for _, flaky in ipairs({ false, true }) do
