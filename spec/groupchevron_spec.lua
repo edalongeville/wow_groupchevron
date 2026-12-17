@@ -1789,7 +1789,8 @@ describe("GroupChevron", function()
       assert.is_truthy(printedContains(env, 'names: nameplate3 "?" alpha 0 shown nil, remembered faded: no'))
       assert.is_falsy(printedContains(env, "names: nameplate2")) -- covered by our own name
       assert.is_truthy(printedContains(env,
-        "names: 2 plate(s), 1 without a visible name, 0 marked at Blizzard's size; driver hooks: release on"))
+        "names: 2 plate(s), 1 without a visible name, 0 with Blizzard's name (ours not drawn); "
+          .. "driver hooks: release on"))
       assert.are.equal(0, enemy.UnitFrame.name.alpha) -- only reports
     end)
 
@@ -1807,12 +1808,13 @@ describe("GroupChevron", function()
       assert.are.equal(1, fs:GetAlpha()) -- but Blizzard's name, at Blizzard's size
       env.slash("names")
       assert.is_truthy(printedContains(env,
-        'names: nameplate2 "?" marked, our own name not drawn: name text unreadable (secret or empty)'))
-      assert.is_truthy(printedContains(env, "names: 1 plate(s), 0 without a visible name, 1 marked at Blizzard's size"))
+        'names: nameplate2 "?" marked (member), our own name not drawn: name text unreadable (secret or empty)'))
+      assert.is_truthy(printedContains(env,
+        "names: 1 plate(s), 0 without a visible name, 1 with Blizzard's name (ours not drawn)"))
       env.world.target, env.world.plates.target = "nameplate2", plate
       env.slash("debug")
       assert.is_truthy(printedContains(env,
-        "debug: marked, but our own name is not drawn: name text unreadable (secret or empty) (text secret)"))
+        "debug: marked (member), our own name not drawn: name text unreadable (secret or empty) (text secret)"))
 
       -- Readable again: our own name is drawn and nothing is reported.
       fs.text = "Farbatosz Marokbar"
@@ -1820,7 +1822,33 @@ describe("GroupChevron", function()
       assert.are.equal(0, fs:GetAlpha())
       env.slash("names")
       local last = env.printed[#env.printed]
-      assert.is_truthy(last:find("0 without a visible name, 0 marked at Blizzard's size", 1, true), last)
+      assert.is_truthy(last:find("0 without a visible name, 0 with Blizzard's name", 1, true), last)
+      assert.is_false(printedContains(env, "error in"))
+    end)
+
+    it("says why an unmarked plate's name stays Blizzard's, with /gchev names and debug", function()
+      local env = load({ overrides = driver() })
+      local plate = newTreePlate("nameplate3")
+      local fs = plate.UnitFrame.name
+      fs.GetTextColor = function() error("secret") end -- the colour cannot be read
+      env.world.plates.nameplate3 = plate
+      env.world.attackable.nameplate3 = true
+      env.fire("NAME_PLATE_UNIT_ADDED", "nameplate3")
+      assert.are.equal(1, fs:GetAlpha()) -- Blizzard's name stays, cut to the bar
+      env.slash("names")
+      assert.is_truthy(printedContains(env,
+        'names: nameplate3 "?" not marked (mode default), our own name not drawn: name colour unreadable'))
+      assert.is_truthy(printedContains(env,
+        "names: 1 plate(s), 0 without a visible name, 1 with Blizzard's name (ours not drawn)"))
+      env.world.target, env.world.plates.target = "nameplate3", plate
+      env.slash("debug")
+      assert.is_truthy(printedContains(env,
+        "debug: not marked (mode default), our own name not drawn: name colour unreadable"))
+      -- The addon off: Blizzard's names are expected, nothing is reported.
+      env.slash("off")
+      env.slash("names")
+      local last = env.printed[#env.printed]
+      assert.is_truthy(last:find("0 with Blizzard's name", 1, true), last)
       assert.is_false(printedContains(env, "error in"))
     end)
 

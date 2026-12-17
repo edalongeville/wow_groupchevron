@@ -1811,6 +1811,7 @@ local function ShowOtherName(uf, size, gap, subtitle)
     ShowFullName(uf, uf, fs, size, c[1], c[2], c[3], 0, gap, nil, subtitle)
   else
     HideFullName(uf)
+    nameFails[uf] = fs and "name colour unreadable" or "Blizzard's name not found"
   end
 end
 
@@ -3509,6 +3510,16 @@ local function PartLabel(part, tables)
   return "(anonymous)"
 end
 
+-- NotDrawnText describes a plate whose name is not ours: "marked (<kind>)", or its mode (Mode:
+-- "default" is the plate left to Blizzard's look) and the unit's relation when it has one.
+local function NotDrawnText(uf, unit)
+  if marks[uf] then
+    return string.format("marked (%s)", tostring(marks[uf].kind))
+  end
+  local mode, relation = Mode(unit)
+  return string.format("not marked (mode %s%s)", tostring(mode), relation and (", " .. tostring(relation)) or "")
+end
+
 -- SlashNames (/gchev names) lists, without changing anything or needing a target, every
 -- visible plate whose Blizzard name is not visible (alpha below 1, or hidden) and not covered by
 -- ours: its unit, the unit's name, the alpha, the shown state, and whether the addon still
@@ -3532,17 +3543,19 @@ local function SlashNames()
         Print(string.format("names: %s %q alpha %s shown %s, remembered faded: %s", tostring(unit),
           tostring(unit and Try(UnitName, unit) or "?"), tostring(a), tostring(shown),
           fadedNames[fs] and "yes" or "no"))
-      elseif marks[uf] and not Covered(uf, fs) then
-        -- Coloured and chevroned, but Blizzard's name at Blizzard's size (not textsize).
+      elseif Enabled() and not Covered(uf, fs) then
+        -- Every plate's name is ours (0.26.0): Blizzard's is shown here, cut to the bar, with the
+        -- reason of the last attempt (marked plates: coloured and chevroned at Blizzard's size).
         unsized = unsized + 1
         local unit = PlateUnit(plate)
-        Print(string.format("names: %s %q marked, our own name not drawn: %s", tostring(unit),
-          tostring(unit and Try(UnitName, unit) or "?"), nameFails[uf] or "reason unknown"))
+        Print(string.format("names: %s %q %s, our own name not drawn: %s", tostring(unit),
+          tostring(unit and Try(UnitName, unit) or "?"), NotDrawnText(uf, unit),
+          nameFails[uf] or "never tried (no refresh since the plate appeared)"))
       end
     end
   end
-  Print(string.format("names: %d plate(s), %d without a visible name, %d marked at Blizzard's size; driver hooks: "
-    .. "release %s (%d calls), added %s (%d calls); failed name restores: %d", seen, missing, unsized,
+  Print(string.format("names: %d plate(s), %d without a visible name, %d with Blizzard's name (ours not drawn); "
+    .. "driver hooks: release %s (%d calls), added %s (%d calls); failed name restores: %d", seen, missing, unsized,
     driverHooks.release and "on" or "off",
     driverHooks.releaseCalls, driverHooks.added and "on" or "off", driverHooks.addedCalls, restoreFailures))
 end
@@ -3716,9 +3729,9 @@ local function SlashDebug(arg)
     Print(string.format("debug: Blizzard name alpha %s, shown %s, covered by ours: %s, faded names pending: %d",
       tostring(Method(fs0, "GetAlpha")), tostring(Method(fs0, "IsShown")), Covered(uf, fs0) and "yes" or "no",
       PendingNames()))
-    if marks[uf] and not Covered(uf, fs0) then
-      Print(string.format("debug: marked, but our own name is not drawn: %s (text %s)",
-        nameFails[uf] or "reason unknown", Raw(Field(fs0, "GetText"), fs0)))
+    if Enabled() and not Covered(uf, fs0) then
+      Print(string.format("debug: %s, our own name not drawn: %s (text %s)", NotDrawnText(uf, unit),
+        nameFails[uf] or "never tried (no refresh since the plate appeared)", Raw(Field(fs0, "GetText"), fs0)))
     end
   end
   Print(string.format("debug: driver hooks: release %s (%d calls), added %s (%d calls); failed name restores: %d",
