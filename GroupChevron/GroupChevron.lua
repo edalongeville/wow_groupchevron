@@ -106,6 +106,18 @@ local singles = setmetatable({}, { __mode = "k" })
 -- lazily); iconCaches.low: the same for the low copy of a compact NPC plate (see FollowBar).
 -- One table for both: the main chunk is at Lua's limit of 200 locals.
 local iconCaches = { high = setmetatable({}, { __mode = "k" }), low = setmetatable({}, { __mode = "k" }) }
+-- RaidIcon: the raid target icon drawn above the name (see RaidIcon.Place, below the compact mode).
+-- high / low: UnitFrame -> its frame above the name / above the low copy of a compact NPC plate;
+-- anchors: UnitFrame -> { high = region, low = region or nil } the icon sits on (set by Mark and
+-- Compact); faded: UnitFrame -> Blizzard's RaidTargetFrame we faded under ours. One table: the
+-- main chunk is at Lua's limit of 200 locals.
+local RaidIcon = {
+  high = setmetatable({}, { __mode = "k" }), low = setmetatable({}, { __mode = "k" }),
+  anchors = setmetatable({}, { __mode = "k" }), faded = setmetatable({}, { __mode = "k" }),
+  -- moved: UnitFrame -> { frame = Blizzard's RaidTargetFrame, icon = its texture, points / w / h =
+  -- the texture's before we moved it } while the icon sits above the name (see RaidIcon.Move).
+  moved = setmetatable({}, { __mode = "k" }),
+}
 -- marks: UnitFrame -> { fs = name FontString or nil, orig = Blizzard's { r, g, b, a } or nil,
 -- applied = our last { r, g, b } } while its plate is marked.
 local marks = setmetatable({}, { __mode = "k" })
@@ -266,6 +278,8 @@ local unitAPI = {
   UnitSelectionColor = UnitSelectionColor,
   -- Players' guild line: GetGuildInfo(unit)'s guild name; missing = no guild line.
   GetGuildInfo = GetGuildInfo,
+  -- Raid target icons drawn above the name: GetRaidTargetIndex(unit), 1 to 8; missing = none.
+  GetRaidTargetIndex = GetRaidTargetIndex,
   issecretvalue = issecretvalue,
 }
 
@@ -1299,7 +1313,7 @@ end
 -- remembers Blizzard's colour across style changes (member <-> friend), so leaving every
 -- marked mode gives Blizzard's colour back, never one of ours; on a style change the sizes of
 -- the previous style are given back first.
-local function Mark(plate, uf, style)
+local function Mark(plate, uf, style, unit)
   local fs, field = FindName(uf)
   lastNameField = field or ""
   local m = marks[plate]
@@ -1378,13 +1392,20 @@ local function Mark(plate, uf, style)
   -- A pooled UnitFrame may carry the other shape from its previous plate.
   HideChevrons(plate, chevron)
   -- The service NPCs' icon, above the name like a chevron (never both).
+  local top = chevron or questMarks or anchor or uf
+  local lowTop = lowAnchor
   if not (style.icon and ShowIcon(plate, uf, anchor, style.icon)) then
     HideIcon(plate)
   elseif lowAnchor and ShowIcon(plate, uf, lowAnchor, style.icon, iconCaches.low) then
     Method(iconCaches.low[plate], "SetAlpha", 0) -- FollowBar shows it
+    top, lowTop = iconCaches.high[plate], iconCaches.low[plate]
   else
     HideIcon(plate, true)
+    top = iconCaches.high[plate]
   end
+  -- The raid target icon goes on top of all that (RaidIcon.Place).
+  RaidIcon.anchors[plate] = { high = top, low = lowTop }
+  RaidIcon.Place(plate, uf, unit)
   if style.scales then
     ScaleBar(plate, uf, BarPart(uf), Factor("barsize"))
     ScalePart(plate, AuraPart(uf), Factor("buffsize"))
@@ -1399,6 +1420,7 @@ end
 -- had before; without it (the plate now shows another unit, which Blizzard has coloured or
 -- will colour), the colour is left alone.
 local function Unmark(plate, restore)
+  RaidIcon.Hide(plate)
   HideChevrons(plate, nil)
   QuestMarks.Hide(plate)
   HideIcon(plate)
@@ -1517,6 +1539,12 @@ local function FollowBar(plate, unit, curve, alpha, barDriven, hurt)
     if iconCaches.low[plate] then
       low[#low + 1] = iconCaches.low[plate]
     end
+    if RaidIcon.high[plate] then
+      high[#high + 1] = RaidIcon.high[plate]
+    end
+    if RaidIcon.low[plate] then
+      low[#low + 1] = RaidIcon.low[plate]
+    end
     if mode == "curve" then
       local ok, full = FullHealthAlpha(unit)
       local done = ok
@@ -1607,13 +1635,17 @@ local function CompactParts(plate, uf, showHealth)
   if chain[#chain] ~= uf then
     return nil
   end
-  for _, cache in ipairs({ chevrons, singles, iconCaches.high, iconCaches.low, QuestMarks.frames }) do
+  for _, cache in ipairs({ chevrons, singles, iconCaches.high, iconCaches.low, QuestMarks.frames, RaidIcon.high,
+    RaidIcon.low }) do
     if cache[plate] then
       keep[cache[plate]] = true
     end
   end
   if labels[plate] then
     keep[labels[plate].frame] = true
+  end
+  if RaidIcon.moved[plate] then
+    keep[RaidIcon.moved[plate].frame] = true
   end
   local parts = {}
   for _, ancestor in ipairs(chain) do
@@ -1663,6 +1695,200 @@ local function HookPart(part)
   end
 end
 
+-- ---------------------------------------------------------------------------------------
+-- Raid target icon above the name
+--
+-- Blizzard draws the raid target icon (RaidTargetFrame) beside the health bar, so a plate without
+-- a bar (a compact plate, a friendly NPC such as an escort quest's) never showed it: compact mode
+-- fades it with the rest. On every plate this addon draws (Mark, Compact), our own copy sits
+-- centred GAP above the topmost of the name, the chevron or quest icons and the service icon, and
+-- Blizzard's is faded (alpha 0, given back with RaidIcon.Hide), so it is never shown twice.
+
+RaidIcon.SIZE = 16
+
+-- RaidIcon.Get returns the plate's icon frame of cache (RaidIcon.high or RaidIcon.low), creating
+-- it on first use; nil without CreateFrame or when the texture cannot be loaded.
+function RaidIcon.Get(plate, uf, cache)
+  local frame = cache[plate]
+  if frame then
+    return frame
+  end
+  if type(CreateFrame) ~= "function" then
+    return nil
+  end
+  frame = CreateFrame("Frame", nil, uf)
+  frame.tex = frame:CreateTexture(nil, "OVERLAY")
+  local ok, loaded = pcall(frame.tex.SetTexture, frame.tex, Core.RAID_TARGET_TEXTURE)
+  frame:Hide()
+  if not ok or loaded == false then
+    NoticeOnce("noraidicons", "raid target icons not found: Blizzard's are left as they are")
+    return nil
+  end
+  Method(frame.tex, "SetAllPoints", frame)
+  cache[plate] = frame
+  return frame
+end
+
+-- RaidIcon.BlizzardIcon returns the texture of Blizzard's RaidTargetFrame on uf (its RaidTargetIcon
+-- field, else its first texture) and the frame, or nil.
+function RaidIcon.BlizzardIcon(uf)
+  local frame = Field(uf, "RaidTargetFrame")
+  if type(frame) ~= "table" then
+    return nil
+  end
+  local icon = Field(frame, "RaidTargetIcon")
+  if type(icon) == "table" then
+    return icon, frame
+  end
+  for _, region in ipairs(Results(frame, "GetRegions") or {}) do
+    if type(region) == "table" and Method(region, "GetObjectType") == "Texture" then
+      return region, frame
+    end
+  end
+  return nil
+end
+
+-- RaidIcon.Move anchors the icon texture of Blizzard's RaidTargetFrame centred GAP above anchor, at
+-- its own size. Only the texture moves: the frame stays where it is, since other parts are
+-- chained to it (seen in game: the auras, which followed it above the name when the whole frame moved). The frame
+-- is kept at alpha 1, out of compact mode's fade (CompactParts), so the icon shows; it shows and
+-- hides itself with the mark. The texture's points and size are recorded the first time, to be
+-- given back by RaidIcon.Unmove. False when the plate has no such texture or it cannot be moved.
+function RaidIcon.Move(plate, uf, anchor)
+  local icon, frame = RaidIcon.BlizzardIcon(uf)
+  if not icon or not anchor or type(Field(icon, "SetPoint")) ~= "function" then
+    return false
+  end
+  local rec = RaidIcon.moved[plate]
+  if rec and rec.icon ~= icon then
+    RaidIcon.Unmove(plate)
+    rec = nil
+  end
+  if not rec then
+    rec = { frame = frame, icon = icon, points = {} }
+    local n = Method(icon, "GetNumPoints")
+    for i = 1, type(n) == "number" and n or 0 do
+      local point = Results(icon, "GetPoint", i)
+      if point then
+        rec.points[#rec.points + 1] = point
+      end
+    end
+    local w, h = Method(icon, "GetWidth"), Method(icon, "GetHeight")
+    rec.w = type(w) == "number" and w > 0 and w or nil
+    rec.h = type(h) == "number" and h > 0 and h or nil
+    RaidIcon.moved[plate] = rec
+  end
+  Method(icon, "ClearAllPoints")
+  if not Results(icon, "SetPoint", "BOTTOM", anchor, "TOP", 0, GAP) then
+    RaidIcon.Unmove(plate)
+    return false
+  end
+  Method(icon, "SetSize", rec.w or RaidIcon.SIZE, rec.h or RaidIcon.SIZE)
+  Method(frame, "SetAlpha", 1)
+  -- Compact mode may have faded the frame before: it is no longer one of the parts it holds.
+  local held = hidden[plate]
+  if held and held.set[frame] then
+    held.set[frame], owners[frame] = nil, nil
+    for i, part in ipairs(held.list) do
+      if part == frame then
+        table.remove(held.list, i)
+        break
+      end
+    end
+  end
+  return true
+end
+
+-- RaidIcon.Unmove gives the icon texture of Blizzard's RaidTargetFrame back the points and size it
+-- had before RaidIcon.Move.
+function RaidIcon.Unmove(plate)
+  local rec = RaidIcon.moved[plate]
+  if not rec then
+    return
+  end
+  RaidIcon.moved[plate] = nil
+  Method(rec.icon, "ClearAllPoints")
+  for _, point in ipairs(rec.points) do
+    Method(rec.icon, "SetPoint", unpack(point, 1, point.n))
+  end
+  if rec.w and rec.h then
+    Method(rec.icon, "SetSize", rec.w, rec.h)
+  end
+end
+
+-- RaidIcon.Hide hides our icons on the plate and gives Blizzard's RaidTargetFrame its alpha back,
+-- unless compact mode holds it (Uncompact gives it back then).
+function RaidIcon.Hide(plate)
+  RaidIcon.anchors[plate] = nil
+  RaidIcon.Unmove(plate)
+  for _, cache in ipairs({ RaidIcon.high, RaidIcon.low }) do
+    if cache[plate] then
+      cache[plate]:Hide()
+    end
+  end
+  local blizzard = RaidIcon.faded[plate]
+  RaidIcon.faded[plate] = nil
+  local rec = hidden[plate]
+  if blizzard and not (rec and rec.set[blizzard]) then
+    Method(blizzard, "SetAlpha", 1)
+  end
+end
+
+-- RaidIcon.Show shows the icon index of cache on the plate, its bottom GAP above anchor; false
+-- when it cannot.
+function RaidIcon.Show(plate, uf, cache, anchor, index)
+  local frame = anchor and RaidIcon.Get(plate, uf, cache)
+  local left, right, top, bottom = Core.RaidTargetCoords(index)
+  if not frame or not left then
+    return false
+  end
+  Method(frame.tex, "SetTexCoord", left, right, top, bottom)
+  frame:SetSize(RaidIcon.SIZE, RaidIcon.SIZE)
+  frame:ClearAllPoints()
+  frame:SetPoint("BOTTOM", anchor, "TOP", 0, GAP)
+  frame:Show()
+  return true
+end
+
+-- RaidIcon.Place shows unit's raid target icon above the plate's anchors (RaidIcon.anchors, set by
+-- Mark and Compact): the high copy at alpha 1, the low one (compact NPC plates) at alpha 0, for
+-- FollowBar to switch. No anchors (a plate this addon leaves to Blizzard), no icon or an unreadable
+-- one: ours are hidden and Blizzard's is left alone.
+function RaidIcon.Place(plate, uf, unit)
+  local anchors = RaidIcon.anchors[plate]
+  local index = anchors and Core.RaidTargetIndex(unitAPI, unit)
+  if anchors and not index then
+    -- No mark, or one the client keeps secret: Blizzard's own frame, which shows and hides itself
+    -- with the mark, is moved above the name instead (seen in game: the index is secret).
+    for _, cache in ipairs({ RaidIcon.high, RaidIcon.low }) do
+      if cache[plate] then
+        cache[plate]:Hide()
+      end
+    end
+    RaidIcon.faded[plate] = nil
+    if RaidIcon.Move(plate, uf, anchors.low or anchors.high) then
+      return
+    end
+  end
+  if not index or not RaidIcon.Show(plate, uf, RaidIcon.high, anchors.high, index) then
+    RaidIcon.Hide(plate)
+    RaidIcon.anchors[plate] = anchors
+    return
+  end
+  RaidIcon.Unmove(plate)
+  Method(RaidIcon.high[plate], "SetAlpha", 1)
+  if RaidIcon.Show(plate, uf, RaidIcon.low, anchors.low, index) then
+    Method(RaidIcon.low[plate], "SetAlpha", 0)
+  elseif RaidIcon.low[plate] then
+    RaidIcon.low[plate]:Hide()
+  end
+  local blizzard = Field(uf, "RaidTargetFrame")
+  if type(blizzard) == "table" then
+    RaidIcon.faded[plate] = blizzard
+    Method(blizzard, "SetAlpha", 0)
+  end
+end
+
 -- Uncompact gives every part this addon faded on the plate its alpha back and forgets them.
 local function Uncompact(plate)
   local rec = hidden[plate]
@@ -1670,6 +1896,7 @@ local function Uncompact(plate)
     return
   end
   if not marks[plate] then
+    RaidIcon.Hide(plate)
     HideFullName(plate)
     RestoreScales(plate)
   end
@@ -1701,12 +1928,18 @@ local function Compact(plate, uf, unit, level, bar, subtitle)
   local fs = FindName(uf)
   if fs and not marked then
     local c = ReadColor(fs)
+    local shown
     if c then
-      ShowFullName(plate, uf, fs, Factor("othersize"), c[1], c[2], c[3], 0, Gap("othernamegap"), level, subtitle)
+      shown = ShowFullName(plate, uf, fs, Factor("othersize"), c[1], c[2], c[3], 0, Gap("othernamegap"), level,
+        subtitle)
     else
       HideFullName(plate)
     end
+    RaidIcon.anchors[plate] = { high = shown or fs }
   end
+  -- Before the parts are listed: a moved Blizzard frame and our icons are kept out of the fade. Our
+  -- icons get alphas 1 / 0, and FollowBar below picks the copy shown.
+  RaidIcon.Place(plate, uf, unit)
   local parts = CompactParts(plate, uf, hurt)
   if not parts then
     Uncompact(plate)
@@ -1876,15 +2109,15 @@ local function Apply(uf, unit, restore)
   local guild = GuildLine(unit, info)
   if mode == "member" then
     Uncompact(uf)
-    Mark(uf, uf, WithGuild(MemberStyle(), guild))
+    Mark(uf, uf, WithGuild(MemberStyle(), guild), unit)
   elseif mode == "quest" then
     -- A hostile unit tied to a quest: full plate, our name and single chevron in the hostile colour.
     Uncompact(uf)
-    Mark(uf, uf, HostileStyle(false, info))
+    Mark(uf, uf, HostileStyle(false, info), unit)
   elseif mode == "partyquest" then
     -- A hostile unit tied to a party member's quest: the same, in the party quest colour.
     Uncompact(uf)
-    Mark(uf, uf, HostileStyle(true, info))
+    Mark(uf, uf, HostileStyle(true, info), unit)
   elseif mode == "npc" then
     -- A friendly NPC: "<name> (<level>)", its subtitle below, the game's cursor icon above when it
     -- has one (and npcicons is on); with npccompact, the health bar only while hurt, the target
@@ -1894,7 +2127,7 @@ local function Apply(uf, unit, restore)
     local npcLevel = Core.UnitLevel(unitAPI, unit)
     local subtitle = Core.SubtitleLine(Core.TooltipSubtitle(unitAPI, unit), npcLevel)
     local r, g, b = Core.ReactionColor(unitAPI, unit)
-    Mark(uf, uf, NpcStyle(icon, compact, npcLevel, subtitle, r and { r, g, b } or Core.DEFAULT_NPC_COLOR))
+    Mark(uf, uf, NpcStyle(icon, compact, npcLevel, subtitle, r and { r, g, b } or Core.DEFAULT_NPC_COLOR), unit)
     if compact then
       Compact(uf, uf, unit, nil, Core.DEFAULT_FACTOR)
     else
@@ -1903,16 +2136,16 @@ local function Apply(uf, unit, restore)
   elseif mode == "friend" then
     -- Full plates never get the level: Blizzard's health bar shows it.
     Uncompact(uf)
-    Mark(uf, uf, WithGuild(RelationStyle(relation, false), guild))
+    Mark(uf, uf, WithGuild(RelationStyle(relation, false), guild), unit)
   elseif mode == "class" then
     Uncompact(uf)
-    Mark(uf, uf, WithGuild(ClassStyle(info.classColor, false), guild))
+    Mark(uf, uf, WithGuild(ClassStyle(info.classColor, false), guild), unit)
   elseif mode == "compact" and (relation == "friend" or relation == "guild") then
     -- Compact plates: the level, which Compact (FollowBar) drops while the health bar shows.
-    Mark(uf, uf, WithGuild(RelationStyle(relation, true, level), guild))
+    Mark(uf, uf, WithGuild(RelationStyle(relation, true, level), guild), unit)
     Compact(uf, uf, unit)
   elseif mode == "compact" and class then
-    Mark(uf, uf, WithGuild(ClassStyle(info.classColor, true, level), guild))
+    Mark(uf, uf, WithGuild(ClassStyle(info.classColor, true, level), guild), unit)
     Compact(uf, uf, unit)
   elseif mode == "compact" then
     Unmark(uf, restore)
@@ -3241,6 +3474,9 @@ for _, event in ipairs({ "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED", "QUEST_AC
   handlers[event] = ScheduleFriendRefresh
 end
 
+-- A raid target icon set or cleared on any unit: same coalesced refresh (RaidIcon.Place).
+handlers.RAID_TARGET_UPDATE = ScheduleFriendRefresh
+
 function handlers.NAME_PLATE_UNIT_REMOVED(unit)
   local plate = PlateForUnit(Readable(unit))
   local uf = type(plate) == "table" and UnitFrameOf(plate)
@@ -3723,6 +3959,13 @@ local function SlashDebug(arg)
   ScaleDebug(plate, uf, fs0)
   Print("debug: " .. ServiceText(unit, "target") .. "; " .. CursorIconText(unit))
   Print("debug: " .. ClassText(unit))
+  -- The raid target icon: what the client answers, whether ours is drawn, Blizzard's frame.
+  local raidIndex = Raw(GetRaidTargetIndex, unit)
+  Print(string.format("debug: raid target %s, ours %s, Blizzard's frame %s", raidIndex,
+    RaidIcon.high[uf] and Method(RaidIcon.high[uf], "IsShown") and "shown" or "not shown",
+    type(Field(uf, "RaidTargetFrame")) == "table"
+      and (RaidIcon.moved[uf] and "found, its icon moved above the name"
+        or RaidIcon.BlizzardIcon(uf) and "found, in place" or "found, no icon texture") or "not found"))
   -- Blizzard's name on this plate, and whether ours covers it (enemies without a name: Blizzard's
   -- alpha 0 and "covered: no" would be a fade we failed to give back).
   if fs0 then

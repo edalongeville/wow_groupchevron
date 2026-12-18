@@ -1607,6 +1607,52 @@ describe("GroupChevron Core", function()
     end)
   end)
 
+  describe("RaidTargetIndex", function()
+    local function api(index, fail)
+      return {
+        GetRaidTargetIndex = function()
+          if fail then
+            error("boom")
+          end
+          return index
+        end,
+        issecretvalue = function(v) return v == SECRET end,
+      }
+    end
+
+    it("returns the icon set on the unit, 1 to 8", function()
+      assert.are.equal(1, Core.RaidTargetIndex(api(1), "nameplate2"))
+      assert.are.equal(8, Core.RaidTargetIndex(api(8), "nameplate2"))
+    end)
+
+    it("returns nil for no icon or an icon that cannot be read", function()
+      for _, bad in ipairs({ nil, 0, 9, 2.5, "8", SECRET, 0 / 0, math.huge }) do
+        assert.is_nil(Core.RaidTargetIndex(api(bad), "nameplate2"), tostring(bad))
+      end
+      assert.is_nil(Core.RaidTargetIndex(api(8, true), "nameplate2"))
+      assert.is_nil(Core.RaidTargetIndex({}, "nameplate2"))
+      assert.is_nil(Core.RaidTargetIndex(api(8), SECRET))
+      assert.is_nil(Core.RaidTargetIndex(api(8), ""))
+      assert.is_nil(Core.RaidTargetIndex(nil, "nameplate2"))
+    end)
+  end)
+
+  describe("RaidTargetCoords", function()
+    it("gives each icon's cell of the 4 x 4 sheet", function()
+      assert.are.same({ 0, 0.25, 0, 0.25 }, { Core.RaidTargetCoords(1) })
+      assert.are.same({ 0.75, 1, 0, 0.25 }, { Core.RaidTargetCoords(4) })
+      assert.are.same({ 0, 0.25, 0.25, 0.5 }, { Core.RaidTargetCoords(5) })
+      assert.are.same({ 0.75, 1, 0.25, 0.5 }, { Core.RaidTargetCoords(8) })
+    end)
+
+    it("returns nil for anything but 1 to 8", function()
+      for _, bad in ipairs({ 0, 9, 1.5, "1", false }) do
+        assert.is_nil(Core.RaidTargetCoords(bad), tostring(bad))
+      end
+      assert.is_nil(Core.RaidTargetCoords(nil))
+    end)
+  end)
+
   describe("UnitLevel", function()
     local function api(level)
       return {
